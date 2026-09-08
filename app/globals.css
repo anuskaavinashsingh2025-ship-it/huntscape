@@ -1,0 +1,215 @@
+@import "tailwindcss";
+
+@import "tailwindcss";
+
+:root {
+  --background: #050811;
+  --foreground: #f3f4f6;
+  --card: #090d1a;
+  --card-border: rgba(255, 255, 255, 0.05);
+  
+  --cyan: #00f0ff;
+  --cyan-dim: rgba(0, 240, 255, 0.15);
+  --cyan-glow: rgba(0, 240, 255, 0.4);
+  
+  --magenta: #ff007f;
+  --magenta-dim: rgba(255, 0, 127, 0.15);
+  --magenta-glow: rgba(255, 0, 127, 0.4);
+  
+  --neon-blue: #0066ff;
+  --neon-blue-dim: rgba(0, 102, 255, 0.15);
+  --neon-blue-glow: rgba(0, 102, 255, 0.4);
+  
+  --primary: #00f0ff;
+  --primary-hover: #00bcd4;
+  --accent: #ff007f;
+  --amber: #f59e0b;
+}
+
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  min-height: 100vh;
+  overflow-x: hidden;
+  position: relative;
+}
+
+/* Cyber Grid Background Effect */
+body::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-image: 
+    linear-gradient(rgba(0, 240, 255, 0.02) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 240, 255, 0.02) 1px, transparent 1px);
+  background-size: 40px 40px;
+  background-position: center top;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* Cyber Scanline Overlay */
+body::after {
+  content: '';
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 4px;
+  background: rgba(0, 240, 255, 0.05);
+  pointer-events: none;
+  z-index: 999;
+  animation: scanline 8s linear infinite;
+  opacity: 0.5;
+}
+
+@keyframes scanline {
+  0% { top: -10px; }
+  100% { top: 100%; }
+}
+
+/* Glassmorphism Panels */
+.glass-panel {
+  background: rgba(9, 13, 26, 0.75);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.glass-panel-hover {
+  transition: all 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.glass-panel-hover:hover {
+  border-color: rgba(0, 240, 255, 0.3);
+  box-shadow: 0 0 30px rgba(0, 240, 255, 0.1);
+  transform: translateY(-2px);
+}
+
+/* Neon Borders & Borders */
+.border-neon-cyan {
+  border: 1px solid rgba(0, 240, 255, 0.3);
+  box-shadow: 0 0 10px rgba(0, 240, 255, 0.1);
+}
+
+.border-neon-magenta {
+  border: 1px solid rgba(255, 0, 127, 0.3);
+  box-shadow: 0 0 10px rgba(255, 0, 127, 0.1);
+}
+
+.border-neon-blue {
+  border: 1px solid rgba(0, 102, 255, 0.3);
+  box-shadow: 0 0 10px rgba(0, 102, 255, 0.1);
+}
+
+/* Glow utilities */
+.glow-text-cyan {
+  text-shadow: 0 0 8px rgba(0, 240, 255, 0.6), 0 0 20px rgba(0, 240, 255, 0.2);
+}
+
+.glow-text-magenta {
+  text-shadow: 0 0 8px rgba(255, 0, 127, 0.6), 0 0 20px rgba(255, 0, 127, 0.2);
+}
+
+.glow-box-cyan {
+  box-shadow: 0 0 15px rgba(0, 240, 255, 0.25), inset 0 0 15px rgba(0, 240, 255, 0.05);
+}
+
+.glow-box-magenta {
+  box-shadow: 0 0 15px rgba(255, 0, 127, 0.25), inset 0 0 15px rgba(255, 0, 127, 0.05);
+}
+
+/* Button & Hover Effects */
+.btn-cyber-cyan {
+  background: rgba(0, 240, 255, 0.1);
+  border: 1px solid var(--cyan);
+  color: var(--cyan);
+  transition: all 0.25s ease;
+}
+.btn-cyber-cyan:hover {
+  background: var(--cyan);
+  color: #050811;
+  box-shadow: 0 0 20px rgba(0, 240, 255, 0.4);
+}
+
+.btn-cyber-magenta {
+  background: rgba(255, 0, 127, 0.1);
+  border: 1px solid var(--magenta);
+  color: var(--magenta);
+  transition: all 0.25s ease;
+}
+.btn-cyber-magenta:hover {
+  background: var(--magenta);
+  color: #f3f4f6;
+  box-shadow: 0 0 20px rgba(255, 0, 127, 0.4);
+}
+
+.glass-card-admin {
+  background: rgba(9, 13, 26, 0.8);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(122, 0, 255, 0.2);
+}
+
+.glass-card-admin:hover {
+  border-color: rgba(122, 0, 255, 0.5);
+  box-shadow: 0 0 25px rgba(122, 0, 255, 0.15);
+}
+
+/* Text Gradients */
+.text-gradient-cyan {
+  background: linear-gradient(135deg, #00f0ff 0%, #0066ff 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.text-gradient-magenta {
+  background: linear-gradient(135deg, #ff007f 0%, #7a00ff 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.text-gradient-gold {
+  background: linear-gradient(135deg, #fbbf24 0%, #f59e0b 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #050811;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #1f2937;
+  border-radius: 9999px;
+}
+
+/* Leaflet Dark Map Theme Filter */
+.map-tiles-dark {
+  filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%);
+}
+
+/* Leaflet Cyberpunk Popup Styling */
+.cyber-leaflet-popup .leaflet-popup-content-wrapper {
+  background: rgba(5, 8, 17, 0.95) !important;
+  border: 1px solid rgba(0, 240, 255, 0.25) !important;
+  box-shadow: 0 0 15px rgba(0, 240, 255, 0.2) !important;
+  color: #e2e8f0 !important;
+  border-radius: 12px !important;
+}
+
+.cyber-leaflet-popup .leaflet-popup-tip {
+  background: rgba(5, 8, 17, 0.95) !important;
+  border-left: 1px solid rgba(0, 240, 255, 0.25) !important;
+  border-bottom: 1px solid rgba(0, 240, 255, 0.25) !important;
+}
+
