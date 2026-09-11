@@ -214,7 +214,7 @@ export default async function AdminVerifyPage() {
     // Fetch teams
     const { data: dbTeams } = await supabase
       .from('teams')
-      .select('id, team_name, team_code, status');
+      .select('id, team_name, team_code, status, current_checkpoint_id');
 
     const teamList = dbTeams || [];
 
@@ -235,7 +235,8 @@ export default async function AdminVerifyPage() {
         member_count: memberCount || 0,
         solved_count: teamSolvedCount,
         verif_count: teamVerifsCount,
-        current_stage: Math.min(6, teamSolvedCount + 1)
+        current_stage: Math.min(6, teamSolvedCount + 1),
+        current_checkpoint_id: t.current_checkpoint_id ?? null
       });
     }
   }

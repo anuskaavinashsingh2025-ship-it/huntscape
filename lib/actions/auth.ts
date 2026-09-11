@@ -37,7 +37,7 @@ export async function signInWithEmail(formData: FormData): Promise<void> {
 
   if (error) {
     console.error('Sign in error:', error.message);
-    return;
+    redirect(`/login?error=${encodeURIComponent(error.message)}`);
   }
 
   // Fetch profile to redirect based on role

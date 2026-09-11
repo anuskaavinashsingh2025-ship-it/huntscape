@@ -13,82 +13,78 @@ async function getTeamId(supabase: any, user: any) {
   return membership?.team_id || null;
 }
 
-// 1. GET CHALLENGE DETAILS
+// 1. GET CHALLENGE DETAILS (random-dispenser model)
 export async function getChallengeDetailsAction() {
   const supabase = await createClient();
   const { data: authData } = await supabase.auth.getUser();
   if (!authData.user) return { success: false, error: 'Unauthorized' };
 
   const teamId = await getTeamId(supabase, authData.user);
-  console.log('[challenge] user:', authData.user.id, 'email:', authData.user.email, 'resolved teamId:', teamId);
   if (!teamId) return { success: true, hasTeam: false, challenges: [] };
 
+  // Seed this team's random route on first load (idempotent; no-op once set).
+  await supabase.rpc('seed_team_route', { p_team_id: teamId });
+
+  const { data: teamRow } = await supabase
+    .from('teams').select('current_checkpoint_id').eq('id', teamId).maybeSingle();
+  const currentCheckpointId = teamRow?.current_checkpoint_id ?? null;
+
+  // Assignments now carry checkpoint_id directly (question is random per place).
   const { data: assignments, error } = await supabase
     .from('challenge_assignments')
-    .select(`
-      id,
-      status,
-      assigned_at,
-      challenge_id,
-      challenges (
-        id,
-        title,
-        description,
-        points
-      )
-    `)
+    .select(`id, status, assigned_at, checkpoint_id, challenge_id,
+             challenges ( id, title, description, image_url, points )`)
     .eq('team_id', teamId);
-console.log('[challenge] assignments error:', error, 'count:', assignments?.length);
   if (error) return { success: false, error: error.message };
 
-  // Source of truth for stage numbering: active_checkpoints.display_order,
-  // not fragments — a fragment row may legitimately not exist yet for an
-  // unsolved challenge, but its stage number always should.
-  const { data: checkpoints, error: cpError } = await supabase
-    .from('map_checkpoints')
-    .select('challenge_id, display_order');
+  // Stage number + label from the player-safe view (never leaks challenge_id).
+  const { data: checkpoints } = await supabase
+    .from('active_checkpoints').select('id, label, display_order');
+  const seqByCp = new Map((checkpoints || []).map((c: any) => [c.id, c.display_order]));
+  const labelByCp = new Map((checkpoints || []).map((c: any) => [c.id, c.label]));
 
-  console.log('[challenge] checkpoints error:', cpError, 'count:', checkpoints?.length);
-if (cpError) return { success: false, error: cpError.message };
+  // Fragments the team has actually unlocked (RLS gates this to team_fragments).
+  const { data: frags } = await supabase.from('fragments').select('sequence, content');
+  const fragBySeq = new Map((frags || []).map((f: any) => [f.sequence, f.content]));
 
-  const sequenceByChallengeId = new Map(
-    (checkpoints || [])
-      .filter(cp => cp.challenge_id)
-      .map(cp => [cp.challenge_id, cp.display_order])
-  );
+  // Continuous per-checkpoint clock start = earliest assigned_at (survives rerolls).
+  const clockByCp = new Map<string, string>();
+  for (const a of assignments || []) {
+    const cur = clockByCp.get(a.checkpoint_id);
+    if (!cur || a.assigned_at < cur) clockByCp.set(a.checkpoint_id, a.assigned_at);
+  }
 
   const list: any[] = [];
-  for (const asgn of (assignments || [])) {
+  for (const a of (assignments || [])) {
+    if (a.status === 'SKIPPED') continue; // rerolled-away history
+    const seq = seqByCp.get(a.checkpoint_id) ?? null;
     const { data: attempts } = await supabase
-      .from('challenge_attempts')
-      .select('id')
-      .eq('team_id', teamId)
-      .eq('challenge_id', asgn.challenge_id);
-
-    const attemptsUsed = attempts ? attempts.length : 0;
-
-    let fragment = null;
-    if (asgn.status === 'SOLVED') {
-      const { data: fragRow } = await supabase
-        .from('fragments')
-        .select('sequence, content')
-        .eq('challenge_id', asgn.challenge_id)
-        .maybeSingle();
-      fragment = fragRow ? { sequence: fragRow.sequence, content: fragRow.content } : null;
-    }
-
+      .from('challenge_attempts').select('id, points_awarded').eq('team_id', teamId).eq('challenge_id', a.challenge_id);
+    const pointsAwarded = (attempts || []).reduce((m: number, x: any) => Math.max(m, x.points_awarded || 0), 0);
+    const done = a.status === 'SOLVED' || a.status === 'FAILED';
     list.push({
-      id: asgn.id,
-      status: asgn.status,
-      assigned_at: asgn.assigned_at,
-      challenges: asgn.challenges,
-      attemptsUsed,
-      sequence: sequenceByChallengeId.get(asgn.challenge_id) ?? null,
-      fragment
+      id: a.id,
+      status: a.status,
+      assigned_at: a.assigned_at,
+      checkpoint_id: a.checkpoint_id,
+      checkpoint_label: labelByCp.get(a.checkpoint_id) ?? null,
+      sequence: seq,
+      clockStart: clockByCp.get(a.checkpoint_id) ?? a.assigned_at,
+      challenges: a.challenges,
+      attemptsUsed: attempts ? attempts.length : 0,
+      pointsAwarded,
+      fragment: done && seq != null && fragBySeq.has(seq)
+        ? { sequence: seq, content: fragBySeq.get(seq) } : null,
+      isCurrentTarget: a.checkpoint_id === currentCheckpointId,
     });
   }
 
-  return { success: true, hasTeam: true, challenges: list };
+  return {
+    success: true,
+    hasTeam: true,
+    currentSequence: currentCheckpointId ? (seqByCp.get(currentCheckpointId) ?? null) : null,
+    challenges: list,
+  };
 }
 
 // 2. SUBMIT CHALLENGE ANSWER
@@ -288,4 +284,28 @@ export async function getProgressDetailsAction() {
     timeline,
     fragments
   };
+}
+
+// 4. ADMIN: reroll the current question at a team's checkpoint (max_rerolls enforced).
+//    is_admin + routing gate are enforced inside the RPC.
+export async function rerollQuestionAction(teamId: string, checkpointId: string) {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc('reroll_question', {
+    p_team_id: teamId,
+    p_checkpoint_id: checkpointId,
+  });
+  if (error) return { success: false, error: error.message };
+  return { success: true, challenge: data };
+}
+
+// 5. ADMIN: mark the current question failed — reveals the fragment anyway and
+//    applies the negative-points penalty. is_admin enforced inside the RPC.
+export async function failCheckpointAction(teamId: string, challengeId: string) {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc('fail_checkpoint', {
+    p_team_id: teamId,
+    p_challenge_id: challengeId,
+  });
+  if (error) return { success: false, error: error.message };
+  return { success: true, ...(data || {}) };
 }

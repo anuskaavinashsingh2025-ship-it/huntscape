@@ -20,6 +20,9 @@ import {
 } from 'lucide-react';
 import { saveCheckpointAction, verifyTeamCheckpointAction } from '@/lib/actions/checkpoint';
 
+// Cipher categories a place can be scoped to — mirrors the seeded question pool.
+const QUESTION_TYPES = ['Polybius', 'Base64', 'ASCII', 'Morse', 'Pictogram'];
+
 interface Checkpoint {
   id: string;
   label: string;
@@ -27,6 +30,7 @@ interface Checkpoint {
   longitude: number;
   distortion_description?: string;
   challenge_id?: string | null;
+  question_type?: string | null;
   display_order: number;
   active: boolean;
 }
@@ -73,6 +77,7 @@ export default function AdminCheckpointsControlClient({
   const [longitude, setLongitude] = useState('');
   const [distortionDescription, setDistortionDescription] = useState('');
   const [linkedChallengeId, setLinkedChallengeId] = useState('');
+  const [questionType, setQuestionType] = useState('');
   const [displayOrder, setDisplayOrder] = useState('0');
   const [active, setActive] = useState(true);
 
@@ -118,6 +123,7 @@ export default function AdminCheckpointsControlClient({
     setLongitude(cp.longitude.toString());
     setDistortionDescription(cp.distortion_description || '');
     setLinkedChallengeId(cp.challenge_id || '');
+    setQuestionType(cp.question_type || '');
     setDisplayOrder(cp.display_order.toString());
     setActive(cp.active);
     setFormError(null);
@@ -132,6 +138,7 @@ export default function AdminCheckpointsControlClient({
     setLongitude('');
     setDistortionDescription('');
     setLinkedChallengeId('');
+    setQuestionType('');
     setDisplayOrder((checkpoints.length + 1).toString());
     setActive(true);
     setFormError(null);
@@ -156,6 +163,7 @@ export default function AdminCheckpointsControlClient({
       longitude: parseFloat(longitude),
       distortion_description: distortionDescription || undefined,
       challenge_id: linkedChallengeId || null,
+      question_type: questionType || null,
       display_order: parseInt(displayOrder) || 0,
       active
     };
@@ -313,6 +321,22 @@ export default function AdminCheckpointsControlClient({
                     <option key={c.id} value={c.id}>
                       {c.title} ({c.points} pts)
                     </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-widest text-purple-400 mb-1">
+                  Question Type (dispensed at this place)
+                </label>
+                <select
+                  value={questionType}
+                  onChange={(e) => setQuestionType(e.target.value)}
+                  className="w-full rounded-xl border border-gray-800 bg-gray-900 px-3 py-2 text-xs text-white focus:border-purple-500 focus:outline-none"
+                >
+                  <option value="">— Untyped (draws from full pool) —</option>
+                  {QUESTION_TYPES.map(t => (
+                    <option key={t} value={t}>{t}</option>
                   ))}
                 </select>
               </div>
