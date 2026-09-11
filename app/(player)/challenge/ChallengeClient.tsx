@@ -14,7 +14,8 @@ import {
   HelpCircle,
   CheckCircle2,
   ChevronRight,
-  ArrowLeft
+  ArrowLeft,
+  Clock
 } from 'lucide-react';
 import { submitChallengeAnswerAction, getChallengeDetailsAction } from '@/lib/actions/challenge';
 import Link from 'next/link';
@@ -24,6 +25,7 @@ interface Challenge {
   id: string;
   title: string;
   description: string;
+  image_url: string | null;
   points: number;
 }
 
@@ -36,9 +38,13 @@ interface ChallengeAssignment {
   id: string;
   status: string;
   assigned_at: string;
+  clockStart: string;
   challenges: Challenge;
   attemptsUsed: number;
-  sequence: number | null;  
+  pointsAwarded: number;
+  sequence: number | null;
+  checkpoint_label: string | null;
+  isCurrentTarget: boolean;
   fragment: Fragment | null;
 }
 
@@ -69,6 +75,16 @@ export default function ChallengeClient({ hasTeam, initialChallenges }: Challeng
   // 'list' = stage overview, 'detail' = the opened ACTIVE stage's question view
   const [view, setView] = useState<'list' | 'detail'>('list');
   const [openedAssignmentId, setOpenedAssignmentId] = useState<string | null>(null);
+
+  // Ticking clock for the live checkpoint timer / score countdown.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  // ponytail: decay/floor mirror event_config defaults (5/min, floor 20) for a
+  // live estimate only — the server RPC is authoritative on the awarded score.
+  const DECAY_PER_MIN = 5, MIN_POINTS = 20;
 
   // Realtime subscriptions for live updates
   useEffect(() => {
@@ -149,7 +165,7 @@ const stages: Stage[] = Array.from({ length: TOTAL_STAGES }).map((_, i) => {
   const solvedCount = stages.filter(s => s.kind === 'solved').length;
   const totalPoints = stages
     .filter(s => s.kind === 'solved')
-    .reduce((sum, s) => sum + (s.assignment?.challenges?.points || 0), 0);
+    .reduce((sum, s) => sum + (s.assignment?.pointsAwarded || 0), 0);
 
   const openedStage = stages.find(
     s => s.kind === 'active' && s.assignment?.id === openedAssignmentId
@@ -193,19 +209,13 @@ const stages: Stage[] = Array.from({ length: TOTAL_STAGES }).map((_, i) => {
           window.location.reload();
         }, 1200);
       } else {
-        setError(res.error || 'Incorrect answer.');
+        setError(res.error || 'Incorrect answer — try again.');
         setChallenges(prev =>
-          prev.map(asgn => {
-            if (asgn.challenges.id === challengeId) {
-              const nextAttempts = asgn.attemptsUsed + 1;
-              return {
-                ...asgn,
-                attemptsUsed: nextAttempts,
-                status: nextAttempts >= 2 ? 'FAILED' : asgn.status
-              };
-            }
-            return asgn;
-          })
+          prev.map(asgn =>
+            asgn.challenges.id === challengeId
+              ? { ...asgn, attemptsUsed: asgn.attemptsUsed + 1 }
+              : asgn
+          )
         );
       }
     } catch (err: any) {
@@ -219,7 +229,10 @@ const stages: Stage[] = Array.from({ length: TOTAL_STAGES }).map((_, i) => {
   if (view === 'detail' && openedStage && openedStage.assignment) {
     const asgn = openedStage.assignment;
     const ch = asgn.challenges;
-    const attemptsRemaining = Math.max(0, 2 - asgn.attemptsUsed);
+    const elapsedMs = Math.max(0, now - new Date(asgn.clockStart).getTime());
+    const mm = Math.floor(elapsedMs / 60000);
+    const ss = Math.floor((elapsedMs % 60000) / 1000);
+    const liveScore = Math.max(MIN_POINTS, ch.points - DECAY_PER_MIN * mm);
 
     return (
       <div className="max-w-2xl mx-auto my-6 space-y-4">
@@ -242,27 +255,29 @@ const stages: Stage[] = Array.from({ length: TOTAL_STAGES }).map((_, i) => {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              <span className="px-2 py-0.5 rounded bg-gray-950 border border-gray-800 text-[10px] font-bold uppercase text-gray-400">
-                {ch.points} PTS
+              <span className="px-2.5 py-0.5 rounded-full bg-gray-950 border border-gray-800 text-[10px] font-bold uppercase text-gray-300 flex items-center gap-1 font-mono tabular-nums">
+                <Clock className="h-3.5 w-3.5" /> {String(mm).padStart(2, '0')}:{String(ss).padStart(2, '0')}
               </span>
-              <span
-                className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase flex items-center gap-1 ${
-                  attemptsRemaining === 1
-                    ? 'bg-amber-500/15 border border-amber-500/30 text-amber'
-                    : 'bg-cyan-500/15 border border-cyan-500/30 text-cyan animate-pulse'
-                }`}
-              >
-                {attemptsRemaining} {attemptsRemaining === 1 ? 'Attempt' : 'Attempts'} Left
+              <span className="px-2.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-[10px] font-black uppercase text-cyan flex items-center gap-1">
+                ~{liveScore} PTS
               </span>
             </div>
           </div>
+
+          {ch.image_url && (
+            <img
+              src={ch.image_url}
+              alt="Puzzle"
+              className="w-full max-h-80 object-contain rounded-2xl border border-gray-800 bg-white p-2"
+            />
+          )}
 
           <div className="space-y-2">
             <span className="block text-[10px] font-bold uppercase tracking-widest text-cyan flex items-center gap-1.5 font-mono">
               <HelpCircle className="h-4.5 w-4.5" /> Anomalous Parameter
             </span>
-            <div className="text-xs text-gray-200 leading-relaxed font-mono bg-slate-950 p-5 border border-gray-800 rounded-2xl min-h-[100px] whitespace-pre-wrap">
-              {ch.description}
+            <div className="text-xs text-gray-200 leading-relaxed font-mono bg-slate-950 p-5 border border-gray-800 rounded-2xl min-h-[80px] whitespace-pre-wrap break-words">
+              {ch.image_url ? 'Decode the picture above.' : ch.description}
             </div>
           </div>
 
@@ -281,7 +296,7 @@ const stages: Stage[] = Array.from({ length: TOTAL_STAGES }).map((_, i) => {
               </div>
             )}
 
-            {attemptsRemaining > 0 && !successMessage && (
+            {!successMessage && (
               <form onSubmit={(e) => handleSubmit(e, ch.id)} className="space-y-1.5">
                 <label className="block text-[10px] font-bold uppercase tracking-widest text-gray-400">
                   Enter Decrypted Variable
@@ -366,7 +381,7 @@ const stages: Stage[] = Array.from({ length: TOTAL_STAGES }).map((_, i) => {
                   </div>
                 </div>
                 <span className="shrink-0 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[9px] font-black uppercase text-emerald-400">
-                  Solved · {ch.points} PTS
+                  Solved · {stage.assignment.pointsAwarded} PTS
                 </span>
               </div>
             );

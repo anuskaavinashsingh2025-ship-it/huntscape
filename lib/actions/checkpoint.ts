@@ -6,7 +6,7 @@ import { logAdminAction } from './audit';
 import { randomUUID } from 'crypto';
 
 // Default mock checkpoints for offline demo mode
-const DEFAULT_MOCK_CHECKPOINTS = [
+const DEFAULT_MOCK_CHECKPOINTS: any[] = [
   {
     id: 'mc-sjt',
     label: 'SJT (Silver Jubilee Tower)',
@@ -208,6 +208,7 @@ export async function saveCheckpointAction(payload: {
   longitude: number;
   distortion_description?: string;
   challenge_id?: string | null;
+  question_type?: string | null;
   display_order: number;
   active: boolean;
 }) {
@@ -245,6 +246,7 @@ export async function saveCheckpointAction(payload: {
           longitude: Number(payload.longitude),
           distortion_description: payload.distortion_description || '',
           challenge_id: (payload.challenge_id || null) as any,
+          question_type: (payload.question_type || null) as any,
           display_order: Number(payload.display_order),
           active: payload.active
         };
@@ -260,6 +262,7 @@ export async function saveCheckpointAction(payload: {
         longitude: Number(payload.longitude),
         distortion_description: payload.distortion_description || '',
         challenge_id: (payload.challenge_id || null) as any,
+        question_type: (payload.question_type || null) as any,
         display_order: Number(payload.display_order),
         active: payload.active
       });
@@ -290,6 +293,7 @@ export async function saveCheckpointAction(payload: {
     longitude: Number(payload.longitude),
     distortion_description: payload.distortion_description || null,
     challenge_id: payload.challenge_id || null,
+    question_type: payload.question_type || null,
     display_order: Number(payload.display_order),
     active: payload.active
   };
@@ -424,26 +428,16 @@ export async function verifyTeamCheckpointAction(teamId: string, checkpointId: s
     return { success: false, error: 'Verification failed: ' + verificationError.message };
   }
 
-  // 2. Fetch checkpoint to check if it has a linked challenge_id
-  const { data: checkpoint } = await supabase
-    .from('map_checkpoints')
-    .select('challenge_id')
-    .eq('id', checkpointId)
-    .single();
+  // 2. Serve a RANDOM question at this checkpoint. The dispenser RPC enforces
+  //    the routing gate (team must be routed here), the global no-repeat claim,
+  //    and inserts the assignment. Replaces the old fixed-challenge unlock.
+  const { error: assignError } = await supabase.rpc('assign_random_question', {
+    p_team_id: teamId,
+    p_checkpoint_id: checkpointId,
+  });
 
-  if (checkpoint && checkpoint.challenge_id) {
-    // 3. Unlock challenge (upsert status as UNLOCKED in challenge_assignments)
-    const { error: assignError } = await supabase
-      .from('challenge_assignments')
-      .upsert({
-        team_id: teamId,
-        challenge_id: checkpoint.challenge_id,
-        status: 'UNLOCKED'
-      }, { onConflict: 'team_id,challenge_id' });
-
-    if (assignError) {
-      return { success: false, error: 'Challenge unlock failed: ' + assignError.message };
-    }
+  if (assignError) {
+    return { success: false, error: assignError.message };
   }
 
   // Log action

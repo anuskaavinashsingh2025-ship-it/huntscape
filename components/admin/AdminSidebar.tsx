@@ -7,19 +7,16 @@ import {
   Users, 
   Target, 
   MapPin, 
-  Trophy, 
-  ScrollText, 
-  ShieldCheck 
+  Trophy,
+  ShieldCheck
 } from 'lucide-react';
 
 const adminNavItems = [
   { name: 'Dashboard', href: '/admin', icon: LayoutDashboard },
   { name: 'Teams', href: '/admin/teams', icon: Users },
-  { name: 'Verification Gate', href: '/admin/verify', icon: ShieldCheck },
   { name: 'Challenges', href: '/admin/challenges', icon: Target },
   { name: 'Checkpoints', href: '/admin/checkpoints', icon: MapPin },
   { name: 'Leaderboard', href: '/admin/leaderboard', icon: Trophy },
-  { name: 'Audit Logs', href: '/admin/logs', icon: ScrollText },
 ];
 
 export default function AdminSidebar() {

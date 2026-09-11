@@ -51,6 +51,16 @@ export default async function LoginPage({
             </div>
           )}
 
+          {params.error && params.error !== 'unauthorized_admin_access' && (
+            <div className="mb-6 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-xs text-red-400 flex items-start gap-3">
+              <AlertCircle className="h-5 w-5 shrink-0 text-red-400" />
+              <div>
+                <strong className="font-semibold block">Sign In Failed</strong>
+                {params.error}
+              </div>
+            </div>
+          )}
+
           {/* Sign In Form */}
           <form action={signInWithEmail} className="space-y-4">
             <div>

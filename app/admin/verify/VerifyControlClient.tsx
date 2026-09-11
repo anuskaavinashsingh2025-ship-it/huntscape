@@ -17,9 +17,12 @@ import {
   HelpCircle,
   Clock,
   ChevronRight,
-  ShieldAlert
+  ShieldAlert,
+  RefreshCw,
+  Ban
 } from 'lucide-react';
 import { verifyTeamCheckpointAction } from '@/lib/actions/checkpoint';
+import { rerollQuestionAction, failCheckpointAction } from '@/lib/actions/challenge';
 
 interface TeamSummary {
   id: string;
@@ -29,6 +32,7 @@ interface TeamSummary {
   solved_count: number;
   verif_count: number;
   current_stage: number;
+  current_checkpoint_id: string | null;
 }
 
 interface Checkpoint {
@@ -49,7 +53,9 @@ interface Verification {
 interface Assignment {
   team_id: string;
   challenge_id: string;
+  checkpoint_id: string | null;
   status: string;
+  assigned_at?: string;
 }
 
 interface Challenge {
@@ -132,38 +138,76 @@ export default function VerifyControlClient({
     }
   };
 
-  // Helper: Resolve checkpoint statuses for the selected team
-  const getCheckpointState = (cpId: string, challengeId?: string | null) => {
+  // Resolve checkpoint status for the selected team. The served question is now
+  // random, so we match the live (non-SKIPPED) assignment by CHECKPOINT, not by
+  // the checkpoint's old fixed challenge_id.
+  const getCheckpointState = (cpId: string) => {
     if (!selectedTeamId) return { status: 'NOT_VERIFIED', label: 'Not Verified', style: 'border-gray-900 bg-slate-950 text-gray-500' };
 
-    const isVerified = verifications.some(v => v.team_id === selectedTeamId && v.checkpoint_id === cpId);
-    
-    if (isVerified) {
-      if (challengeId) {
-        const asgn = assignments.find(a => a.team_id === selectedTeamId && a.challenge_id === challengeId);
-        const status = asgn?.status;
-        
-        if (status === 'SOLVED' || status === 'COMPLETED') {
-          return { status: 'SOLVED', label: 'Puzzle Solved', style: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400' };
-        }
-        if (status === 'FAILED') {
-          return { status: 'FAILED', label: 'Attempts Failed', style: 'border-red-500/30 bg-red-500/10 text-red-400' };
-        }
-        return { status: 'CHALLENGE_UNLOCKED', label: 'Challenge Active', style: 'border-cyan-500/30 bg-cyan-500/10 text-cyan' };
-      }
-      return { status: 'VERIFIED', label: 'Verified Arrival', style: 'border-emerald-500/20 bg-emerald-500/5 text-emerald-400' };
+    const asgn = assignments.find(a => a.team_id === selectedTeamId && a.checkpoint_id === cpId && a.status !== 'SKIPPED');
+    if (asgn) {
+      if (asgn.status === 'SOLVED' || asgn.status === 'COMPLETED')
+        return { status: 'SOLVED', label: 'Puzzle Solved', style: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400' };
+      if (asgn.status === 'FAILED')
+        return { status: 'FAILED', label: 'Failed · Fragment Given', style: 'border-red-500/30 bg-red-500/10 text-red-400' };
+      return { status: 'CHALLENGE_UNLOCKED', label: 'Question Active', style: 'border-cyan-500/30 bg-cyan-500/10 text-cyan' };
     }
 
-    return { status: 'NOT_VERIFIED', label: 'Locked / Not Verified', style: 'border-gray-800 bg-slate-950 text-gray-600' };
+    const isVerified = verifications.some(v => v.team_id === selectedTeamId && v.checkpoint_id === cpId);
+    if (isVerified) return { status: 'VERIFIED', label: 'Verified Arrival', style: 'border-emerald-500/20 bg-emerald-500/5 text-emerald-400' };
+
+    if (selectedTeam?.current_checkpoint_id === cpId)
+      return { status: 'TARGET', label: 'Current Target', style: 'border-purple-500/40 bg-purple-500/10 text-purple-300' };
+
+    return { status: 'NOT_VERIFIED', label: 'Not Here Yet', style: 'border-gray-800 bg-slate-950 text-gray-600' };
   };
 
-  // Find currently selected checkpoint details
+  // Find currently selected checkpoint details. Active challenge = the team's
+  // live (non-SKIPPED) assignment at this checkpoint, not the fixed link.
   const selectedCheckpoint = checkpoints.find(c => c.id === selectedCheckpointId);
-  const linkedChallenge = selectedCheckpoint ? challenges.find(ch => ch.id === selectedCheckpoint.challenge_id) : null;
-  const checkpointStatus = selectedCheckpoint ? getCheckpointState(selectedCheckpoint.id, selectedCheckpoint.challenge_id) : null;
-  const attemptsUsed = (selectedTeamId && selectedCheckpoint?.challenge_id)
-    ? attempts.filter(att => att.team_id === selectedTeamId && att.challenge_id === selectedCheckpoint.challenge_id).length
+  const activeAsgn = (selectedTeamId && selectedCheckpointId)
+    ? assignments.find(a => a.team_id === selectedTeamId && a.checkpoint_id === selectedCheckpointId && a.status !== 'SKIPPED')
+    : null;
+  const activeChallengeId = activeAsgn?.challenge_id ?? null;
+  const linkedChallenge = activeChallengeId ? challenges.find(ch => ch.id === activeChallengeId) : null;
+  const checkpointStatus = selectedCheckpoint ? getCheckpointState(selectedCheckpoint.id) : null;
+  const attemptsUsed = activeChallengeId
+    ? attempts.filter(att => att.team_id === selectedTeamId && att.challenge_id === activeChallengeId).length
     : 0;
+  const rerollsUsed = (selectedTeamId && selectedCheckpointId)
+    ? Math.max(0, assignments.filter(a => a.team_id === selectedTeamId && a.checkpoint_id === selectedCheckpointId).length - 1)
+    : 0;
+  const rerollsLeft = Math.max(0, 2 - rerollsUsed);
+  const isTargetCp = !!selectedCheckpointId && selectedTeam?.current_checkpoint_id === selectedCheckpointId;
+
+  const handleReroll = async () => {
+    if (!selectedTeamId || !selectedCheckpointId) return;
+    setErrorMsg(null); setSuccessMsg(null); setIsSubmitting(true);
+    try {
+      const res = await rerollQuestionAction(selectedTeamId, selectedCheckpointId);
+      if (res.success) {
+        setSuccessMsg('New question dispatched to this team.');
+        router.refresh();
+        setTimeout(() => window.location.reload(), 900);
+      } else setErrorMsg(res.error || 'Reroll failed.');
+    } catch (err: any) { setErrorMsg('Reroll failed: ' + err.message); }
+    finally { setIsSubmitting(false); }
+  };
+
+  const handleFail = async () => {
+    if (!selectedTeamId || !activeChallengeId) return;
+    if (!confirm('Mark this checkpoint FAILED? The team still gets the fragment but takes a points penalty.')) return;
+    setErrorMsg(null); setSuccessMsg(null); setIsSubmitting(true);
+    try {
+      const res = await failCheckpointAction(selectedTeamId, activeChallengeId);
+      if (res.success) {
+        setSuccessMsg('Marked failed — fragment released, penalty applied.');
+        router.refresh();
+        setTimeout(() => window.location.reload(), 900);
+      } else setErrorMsg(res.error || 'Fail action failed.');
+    } catch (err: any) { setErrorMsg('Fail failed: ' + err.message); }
+    finally { setIsSubmitting(false); }
+  };
 
   return (
     <div className="space-y-6">
@@ -268,7 +312,7 @@ export default function VerifyControlClient({
               {/* 6 Checkpoints list */}
               <div className="space-y-3">
                 {checkpoints.map((cp, idx) => {
-                  const state = getCheckpointState(cp.id, cp.challenge_id);
+                  const state = getCheckpointState(cp.id);
                   const isSelected = selectedCheckpointId === cp.id;
 
                   return (
@@ -386,28 +430,51 @@ export default function VerifyControlClient({
                   </div>
                 </div>
 
-                {/* Approve Button */}
-                {checkpointStatus.status === 'NOT_VERIFIED' && (
+                {/* Approve arrival & serve a random question — only at the team's current target */}
+                {(checkpointStatus.status === 'TARGET' || checkpointStatus.status === 'VERIFIED') && (
                   <button
                     onClick={handleApprove}
                     disabled={isSubmitting}
                     className="w-full rounded-xl bg-purple-600 hover:bg-purple-500 py-3.5 text-xs font-black uppercase tracking-wider text-white shadow-lg shadow-purple-950/20 disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     {isSubmitting ? (
-                      <>
-                        <Loader className="h-4 w-4 animate-spin" /> Authorizing...
-                      </>
+                      <><Loader className="h-4 w-4 animate-spin" /> Authorizing...</>
                     ) : (
-                      <>
-                        <ShieldCheck className="h-4.5 w-4.5" /> Approve & Unlock Challenge
-                      </>
+                      <><ShieldCheck className="h-4.5 w-4.5" /> Approve Arrival & Serve Question</>
                     )}
                   </button>
                 )}
 
-                {checkpointStatus.status !== 'NOT_VERIFIED' && (
-                  <div className="rounded-xl border border-emerald-500/10 bg-emerald-500/5 p-3.5 text-[10px] text-emerald-400 font-medium text-center">
-                    Arrival physical check complete. Decryptor active.
+                {/* Team is routed to a different desk */}
+                {checkpointStatus.status === 'NOT_VERIFIED' && (
+                  <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3.5 text-[10px] text-amber-400 font-medium text-center">
+                    This team isn&apos;t routed here right now — they can only be served at their current target checkpoint.
+                  </div>
+                )}
+
+                {/* Active question: reroll or mark failed */}
+                {checkpointStatus.status === 'CHALLENGE_UNLOCKED' && (
+                  <div className="space-y-2">
+                    <button
+                      onClick={handleReroll}
+                      disabled={isSubmitting || rerollsLeft === 0}
+                      className="w-full rounded-xl border border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 py-3 text-xs font-black uppercase tracking-wider text-cyan disabled:opacity-40 flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <RefreshCw className="h-4 w-4" /> Dispatch New Question ({rerollsLeft} left)
+                    </button>
+                    <button
+                      onClick={handleFail}
+                      disabled={isSubmitting}
+                      className="w-full rounded-xl border border-red-500/40 bg-red-500/10 hover:bg-red-500/20 py-3 text-xs font-black uppercase tracking-wider text-red-400 disabled:opacity-40 flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Ban className="h-4 w-4" /> Mark Failed (reveal fragment, −pts)
+                    </button>
+                  </div>
+                )}
+
+                {(checkpointStatus.status === 'SOLVED' || checkpointStatus.status === 'FAILED') && (
+                  <div className={`rounded-xl border p-3.5 text-[10px] font-medium text-center ${checkpointStatus.status === 'SOLVED' ? 'border-emerald-500/10 bg-emerald-500/5 text-emerald-400' : 'border-red-500/10 bg-red-500/5 text-red-400'}`}>
+                    {checkpointStatus.status === 'SOLVED' ? 'Solved — fragment secured.' : 'Failed — fragment released with penalty.'}
                   </div>
                 )}
 
