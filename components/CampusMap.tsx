@@ -23,6 +23,11 @@ interface CampusMapProps {
 export default function CampusMap({ checkpoints }: CampusMapProps) {
   // Center on VIT Vellore campus coordinates
   const vitVelloreCenter: [number, number] = [12.9692, 79.1559];
+  // ponytail: rough box around campus — tune [SW, NE] if it clips a checkpoint or lets you wander off VIT
+  const campusBounds: [[number, number], [number, number]] = [
+    [12.9655, 79.1520], // SW
+    [12.9730, 79.1600], // NE
+  ];
 
   useEffect(() => {
     // Standard Leaflet image fix (runs only on client side)
@@ -63,6 +68,9 @@ export default function CampusMap({ checkpoints }: CampusMapProps) {
       <MapContainer
         center={vitVelloreCenter}
         zoom={16}
+        minZoom={15}
+        maxBounds={campusBounds}
+        maxBoundsViscosity={1.0}
         scrollWheelZoom={true}
         className="h-full w-full"
       >

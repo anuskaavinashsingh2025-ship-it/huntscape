@@ -21,7 +21,7 @@ import {
 import { saveCheckpointAction, verifyTeamCheckpointAction } from '@/lib/actions/checkpoint';
 
 // Cipher categories a place can be scoped to — mirrors the seeded question pool.
-const QUESTION_TYPES = ['Polybius', 'Base64', 'ASCII', 'Morse', 'Pictogram'];
+const QUESTION_TYPES = ['Polybius', 'Base64', 'ASCII', 'Morse', 'Pictogram', 'GEO'];
 
 interface Checkpoint {
   id: string;
