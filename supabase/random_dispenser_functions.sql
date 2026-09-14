@@ -246,6 +246,9 @@ DECLARE
   v_elapsed_min NUMERIC;
   v_points INT := 0;
   v_seq INT;
+  v_count INT;
+  v_max_rerolls INT;
+  v_penalty INT;
 BEGIN
   IF v_user IS NULL THEN RAISE EXCEPTION 'Unauthorized'; END IF;
 
@@ -269,7 +272,10 @@ BEGIN
   WHERE c.id = p_challenge_id;
   IF v_correct IS NULL THEN RAISE EXCEPTION 'Challenge has no solution'; END IF;
 
-  v_is_correct := (TRIM(LOWER(p_submitted_answer)) = TRIM(LOWER(v_correct)));
+  -- Accept any of the '|'-delimited spellings (case-insensitive, trimmed).
+  v_is_correct := TRIM(LOWER(p_submitted_answer)) IN (
+    SELECT TRIM(alias) FROM unnest(string_to_array(LOWER(v_correct), '|')) AS alias
+  );
 
   IF v_is_correct THEN
     SELECT COALESCE(ec.time_decay_per_min, 5), COALESCE(ec.min_question_points, 20)
@@ -293,6 +299,43 @@ BEGIN
   VALUES (v_team, p_challenge_id, v_user, p_submitted_answer, v_is_correct, v_points);
 
   IF NOT v_is_correct THEN
+    -- Questions served at this checkpoint so far (initial + rerolls). Same
+    -- gauge reroll_question uses to decide "no rerolls left".
+    SELECT COUNT(*) INTO v_count
+    FROM public.challenge_assignments
+    WHERE team_id = v_team AND checkpoint_id = v_checkpoint;
+
+    SELECT COALESCE(ec.max_rerolls, 2), COALESCE(ec.fail_penalty, 50)
+    INTO v_max_rerolls, v_penalty
+    FROM public.event_config ec
+    JOIN public.teams t ON t.event_id = ec.event_id
+    WHERE t.id = v_team;
+    v_max_rerolls := COALESCE(v_max_rerolls, 2);
+    v_penalty := COALESCE(v_penalty, 50);
+
+    -- Rerolls exhausted → auto-fail (penalty + fragment + advance).
+    IF (v_count - 1) >= v_max_rerolls THEN
+      UPDATE public.challenge_assignments SET status = 'FAILED' WHERE id = v_assignment_id;
+
+      SELECT display_order INTO v_seq FROM public.map_checkpoints WHERE id = v_checkpoint;
+      IF v_seq IS NOT NULL THEN
+        INSERT INTO public.team_fragments (team_id, fragment_key)
+        VALUES (v_team, v_seq::TEXT)
+        ON CONFLICT (team_id, fragment_key) DO NOTHING;
+      END IF;
+
+      INSERT INTO public.penalties (team_id, reason, points_deducted, issued_by)
+      VALUES (v_team, 'Checkpoint failed - rerolls exhausted', v_penalty, NULL);
+
+      PERFORM public.advance_team_route(v_team);
+
+      RETURN jsonb_build_object(
+        'success', true, 'is_correct', false, 'auto_failed', true,
+        'penalty', v_penalty, 'fragment_sequence', v_seq
+      );
+    END IF;
+
+    -- Rerolls remain → stay active, no penalty.
     UPDATE public.challenge_assignments SET status = 'IN_PROGRESS'
     WHERE id = v_assignment_id AND status = 'UNLOCKED';
     RETURN jsonb_build_object('success', true, 'is_correct', false);
