@@ -9,53 +9,33 @@ export default async function AdminLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const cookieStore = await cookies();
-  const demoCookie = cookieStore.get('huntscape_demo_user');
-  let user = null;
+  const supabase = await createClient();
+  const { data: authData } = await supabase.auth.getUser();
 
-  if (demoCookie) {
-    try {
-      user = JSON.parse(demoCookie.value);
-    } catch {
-      // ignore
-    }
-  } else {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    if (supabaseUrl) {
-      const supabase = await createClient();
-      const { data } = await supabase.auth.getUser();
-
-      if (!data.user) {
-        redirect('/login?redirect=/admin');
-      }
-
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', data.user.id)
-        .single();
-
-      const { data: adminRecord } = await supabase
-        .from('admin_users')
-        .select('active')
-        .eq('user_id', data.user.id)
-        .single();
-
-      const isAdmin = profile?.role === 'ADMIN' || (adminRecord && adminRecord.active === true);
-
-      if (!isAdmin) {
-        // SERVER-SIDE REJECTION OF NON-ADMIN USERS
-        redirect('/dashboard?error=unauthorized_admin_access');
-      }
-
-      user = profile || { id: data.user.id, email: data.user.email, role: 'ADMIN' };
-    }
+  if (!authData.user) {
+    redirect('/login?redirect=/admin');
   }
 
-  // Double Check Demo mode role verification
-  if (user && user.role !== 'ADMIN') {
+  const [{ data: profile }, { data: adminRecord }] = await Promise.all([
+    supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', authData.user.id)
+      .maybeSingle(),
+    supabase
+      .from('admin_users')
+      .select('active')
+      .eq('user_id', authData.user.id)
+      .maybeSingle(),
+  ]);
+
+  const isAdmin = profile?.role === 'ADMIN' || (adminRecord && adminRecord.active === true);
+
+  if (!isAdmin) {
     redirect('/dashboard?error=unauthorized_admin_access');
   }
+
+  const user = profile || { email: authData.user.email, role: 'ADMIN' };
 
   // Reject unauthenticated access and redirect to login
   if (!user) {
@@ -63,10 +43,10 @@ export default async function AdminLayout({
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#090d16] text-gray-100 selection:bg-purple-500 selection:text-gray-950">
+    <div className="min-h-screen flex flex-col bg-[#050811] text-gray-100 selection:bg-purple-500 selection:text-white">
       <Navbar user={user} />
 
-      <div className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 flex flex-col md:flex-row gap-8">
+      <div className="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 flex flex-col md:flex-row gap-6">
         <AdminSidebar />
         <main className="flex-1 min-w-0">{children}</main>
       </div>

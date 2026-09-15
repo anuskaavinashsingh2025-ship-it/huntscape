@@ -106,7 +106,7 @@ export default function MapClient({ checkpoints: initialCheckpoints }: MapClient
             <div className="flex flex-col gap-2 pt-2">
               <Link
                 href="/challenge"
-                className="w-full text-center rounded-xl bg-cyan py-3 text-xs font-black uppercase tracking-wider text-slate-950 shadow-md shadow-cyan-dim hover:bg-cyan/95 transition-all flex items-center justify-center gap-1.5"
+                className="btn-cyber-primary w-full text-center rounded-xl py-3 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5"
               >
                 <Target className="h-3.5 w-3.5" />
                 Solve Dispatched Challenges
@@ -114,7 +114,7 @@ export default function MapClient({ checkpoints: initialCheckpoints }: MapClient
               
               <Link
                 href="/progress"
-                className="w-full text-center rounded-xl border border-gray-800 bg-gray-900/60 hover:bg-gray-800 py-3 text-xs font-semibold uppercase tracking-wider text-gray-300 transition-all"
+                className="btn-cyber-outline w-full text-center rounded-xl py-3 text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5"
               >
                 View Quest Progression
               </Link>

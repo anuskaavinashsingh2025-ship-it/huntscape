@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import {
   Target,
   MapPin,
@@ -17,7 +17,8 @@ import {
   Star,
   Compass,
   Users,
-  ChevronRight
+  ChevronRight,
+  Key
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -55,50 +56,6 @@ interface ProgressClientProps {
   endTimeISO: string | null;
 }
 
-// ─────────────────────────────────────────────────────────────
-// DEMO DATA MODE
-// While the real backend feed for timeline/fragments/stats is
-// still empty, flip this flag off to switch back to live props.
-// Nothing else in the component needs to change when you do.
-// ─────────────────────────────────────────────────────────────
-const DEMO_MODE = true;
-
-const todayAt = (hour: number, minute: number) => {
-  const d = new Date();
-  d.setHours(hour, minute, 0, 0);
-  return d.toISOString();
-};
-
-const DEMO_TIMELINE: TimelineStep[] = [
-  { name: '01', label: 'Checkpoint Discovered', description: 'Anomaly located on campus map.', status: 'COMPLETED', timestamp: todayAt(10, 24), iconName: 'map-pin' },
-  { name: '02', label: 'Physical Verification', description: 'Verified by event volunteer.', status: 'COMPLETED', timestamp: todayAt(10, 31), iconName: 'shield' },
-  { name: '03', label: 'Challenge Unlocked', description: 'Challenge is now available.', status: 'COMPLETED', timestamp: todayAt(10, 33), iconName: 'unlock' },
-  { name: '04', label: 'Challenge Solved', description: 'Correct answer submitted.', status: 'COMPLETED', timestamp: todayAt(10, 47), iconName: 'brain' },
-  { name: '05', label: 'Fragment Revealed', description: 'A piece of the final link is now revealed.', status: 'COMPLETED', timestamp: todayAt(10, 48), iconName: 'gem' },
-  { name: '06', label: 'Next Checkpoint', description: 'Locate the next anomaly.', status: 'PENDING', timestamp: null, iconName: 'lock' },
-];
-
-const DEMO_FRAGMENTS: Fragment[] = [
-  { sequence: 1, content: 'https://', revealed: true },
-  { sequence: 2, content: 'www.', revealed: true },
-  { sequence: 3, content: 'redacted/', revealed: true },
-  { sequence: 4, content: '????', revealed: false },
-  { sequence: 5, content: '????', revealed: false },
-  { sequence: 6, content: '????', revealed: false },
-];
-
-const DEMO_STATS: Stats = {
-  checkpointsVerified: 2,
-  challengesCompleted: 2,
-  fragmentsRevealed: 2,
-  penaltyPoints: 0,
-  hintsUsed: 1,
-  currentStage: 3,
-  points: 150,
-};
-
-const DEMO_COUNTDOWN_SECONDS = 7 * 3600 + 25 * 60 + 42; // 07:25:42
-
 export default function ProgressClient({
   hasTeam,
   stats,
@@ -107,21 +64,11 @@ export default function ProgressClient({
   eventName,
   endTimeISO
 }: ProgressClientProps) {
-
-  // Resolve demo vs live data once, up front — everything below
-  // reads from these "display*" values instead of the raw props.
-  const displayHasTeam = DEMO_MODE ? true : hasTeam;
-  const displayStats = DEMO_MODE ? DEMO_STATS : stats;
-  const displayTimeline = DEMO_MODE ? DEMO_TIMELINE : timeline;
-  const displayFragments = DEMO_MODE ? DEMO_FRAGMENTS : fragments;
-
-  // Stable demo end-time computed once on mount so the countdown
-  // actually ticks down from ~07:25:42 instead of sitting at 0.
-  const demoEndTimeISO = useMemo(
-    () => new Date(Date.now() + DEMO_COUNTDOWN_SECONDS * 1000).toISOString(),
-    []
-  );
-  const displayEndTimeISO = DEMO_MODE ? demoEndTimeISO : endTimeISO;
+  const displayHasTeam = hasTeam;
+  const displayStats = stats;
+  const displayTimeline = timeline;
+  const displayFragments = fragments;
+  const displayEndTimeISO = endTimeISO;
 
   // Real-time countdown clock state
   const [timeLeft, setTimeLeft] = useState('00:00:00');
@@ -186,7 +133,7 @@ export default function ProgressClient({
         <div className="pt-2">
           <Link
             href="/team"
-            className="rounded-xl border border-cyan bg-cyan/10 hover:bg-cyan hover:text-slate-950 px-6 py-3 text-xs font-bold uppercase tracking-widest text-cyan transition-all"
+            className="btn-cyber-outline inline-flex px-6 py-3 rounded-xl text-xs font-bold uppercase tracking-widest"
           >
             Manage Team
           </Link>
@@ -449,15 +396,15 @@ export default function ProgressClient({
                 </div>
               </div>
 
-              {/* Tile 3: Hints Used (Purple/Magenta) */}
-              <div className="rounded-2xl border border-purple-500/10 bg-slate-950/70 p-3.5 space-y-2 hover:border-purple-500/20 transition-all flex flex-col justify-between">
+              {/* Tile 3: Signal Fragments (Cyan/Key) */}
+              <div className="rounded-2xl border border-cyan-500/10 bg-slate-950/70 p-3.5 space-y-2 hover:border-cyan-500/20 transition-all flex flex-col justify-between">
                 <div className="flex items-center justify-between">
-                  <span className="text-[8px] font-bold uppercase tracking-wider text-gray-500">Hints</span>
-                  <HelpCircle className="h-3.5 w-3.5 text-purple-400" />
+                  <span className="text-[8px] font-bold uppercase tracking-wider text-gray-500">Fragments</span>
+                  <Key className="h-3.5 w-3.5 text-cyan" />
                 </div>
                 <div className="space-y-0.5">
-                  <div className="text-sm font-black text-white">{displayStats.hintsUsed}</div>
-                  <span className="text-[7px] text-gray-600 font-semibold uppercase block">Used</span>
+                  <div className="text-sm font-black text-white">{displayStats.fragmentsRevealed} / 6</div>
+                  <span className="text-[7px] text-gray-600 font-semibold uppercase block">Unlocked</span>
                 </div>
               </div>
 
@@ -528,7 +475,7 @@ export default function ProgressClient({
         {/* Map Button */}
         <Link
           href="/map"
-          className="rounded-xl border border-magenta/40 bg-magenta/5 text-magenta hover:bg-magenta hover:text-white px-5 py-3 text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+          className="btn-cyber-solid-magenta px-5 py-3 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
         >
           <Compass className="h-4 w-4" />
           Open Map

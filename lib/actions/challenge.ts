@@ -25,56 +25,77 @@ export async function getChallengeDetailsAction() {
   // Seed this team's random route on first load (idempotent; no-op once set).
   await supabase.rpc('seed_team_route', { p_team_id: teamId });
 
-  const { data: teamRow } = await supabase
-    .from('teams').select('current_checkpoint_id').eq('id', teamId).maybeSingle();
+  // Concurrently fetch team row, assignments, checkpoints, fragments, and attempts
+  const [
+    { data: teamRow },
+    assignmentsRes,
+    { data: checkpoints },
+    { data: frags },
+    { data: attemptsData }
+  ] = await Promise.all([
+    supabase.from('teams').select('current_checkpoint_id').eq('id', teamId).maybeSingle(),
+    supabase
+      .from('challenge_assignments')
+      .select(`id, status, assigned_at, checkpoint_id, challenge_id,
+               challenges ( id, title, description, image_url, points )`)
+      .eq('team_id', teamId),
+    supabase.from('active_checkpoints').select('id, label, display_order'),
+    supabase.from('fragments').select('sequence, content'),
+    supabase.from('challenge_attempts').select('id, points_awarded, challenge_id').eq('team_id', teamId),
+  ]);
+
+  if (assignmentsRes.error) return { success: false, error: assignmentsRes.error.message };
+  const assignments = assignmentsRes.data;
+
   const currentCheckpointId = teamRow?.current_checkpoint_id ?? null;
+  const seqByCp: Record<string, number> = {};
+  const labelByCp: Record<string, string> = {};
+  for (const c of checkpoints || []) {
+    seqByCp[c.id] = c.display_order;
+    labelByCp[c.id] = c.label;
+  }
 
-  // Assignments now carry checkpoint_id directly (question is random per place).
-  const { data: assignments, error } = await supabase
-    .from('challenge_assignments')
-    .select(`id, status, assigned_at, checkpoint_id, challenge_id,
-             challenges ( id, title, description, image_url, points )`)
-    .eq('team_id', teamId);
-  if (error) return { success: false, error: error.message };
+  const fragBySeq: Record<number, string> = {};
+  for (const f of frags || []) {
+    fragBySeq[f.sequence] = f.content;
+  }
 
-  // Stage number + label from the player-safe view (never leaks challenge_id).
-  const { data: checkpoints } = await supabase
-    .from('active_checkpoints').select('id, label, display_order');
-  const seqByCp = new Map((checkpoints || []).map((c: any) => [c.id, c.display_order]));
-  const labelByCp = new Map((checkpoints || []).map((c: any) => [c.id, c.label]));
-
-  // Fragments the team has actually unlocked (RLS gates this to team_fragments).
-  const { data: frags } = await supabase.from('fragments').select('sequence, content');
-  const fragBySeq = new Map((frags || []).map((f: any) => [f.sequence, f.content]));
+  // Index attempts by challenge_id in plain dictionary
+  const attemptsByChallenge: Record<string, any[]> = {};
+  for (const att of attemptsData || []) {
+    if (!attemptsByChallenge[att.challenge_id]) {
+      attemptsByChallenge[att.challenge_id] = [];
+    }
+    attemptsByChallenge[att.challenge_id].push(att);
+  }
 
   // Continuous per-checkpoint clock start = earliest assigned_at (survives rerolls).
-  const clockByCp = new Map<string, string>();
+  const clockByCp: Record<string, string> = {};
   for (const a of assignments || []) {
-    const cur = clockByCp.get(a.checkpoint_id);
-    if (!cur || a.assigned_at < cur) clockByCp.set(a.checkpoint_id, a.assigned_at);
+    const cur = clockByCp[a.checkpoint_id];
+    if (!cur || a.assigned_at < cur) clockByCp[a.checkpoint_id] = a.assigned_at;
   }
 
   const list: any[] = [];
   for (const a of (assignments || [])) {
     if (a.status === 'SKIPPED') continue; // rerolled-away history
-    const seq = seqByCp.get(a.checkpoint_id) ?? null;
-    const { data: attempts } = await supabase
-      .from('challenge_attempts').select('id, points_awarded').eq('team_id', teamId).eq('challenge_id', a.challenge_id);
-    const pointsAwarded = (attempts || []).reduce((m: number, x: any) => Math.max(m, x.points_awarded || 0), 0);
+    const seq = seqByCp[a.checkpoint_id] ?? null;
+    const attempts = attemptsByChallenge[a.challenge_id] || [];
+    const pointsAwarded = attempts.reduce((m: number, x: any) => Math.max(m, x.points_awarded || 0), 0);
     const done = a.status === 'SOLVED' || a.status === 'FAILED';
     list.push({
       id: a.id,
       status: a.status,
       assigned_at: a.assigned_at,
       checkpoint_id: a.checkpoint_id,
-      checkpoint_label: labelByCp.get(a.checkpoint_id) ?? null,
+      checkpoint_label: labelByCp[a.checkpoint_id] ?? null,
       sequence: seq,
-      clockStart: clockByCp.get(a.checkpoint_id) ?? a.assigned_at,
+      clockStart: clockByCp[a.checkpoint_id] ?? a.assigned_at,
       challenges: a.challenges,
-      attemptsUsed: attempts ? attempts.length : 0,
+      attemptsUsed: attempts.length,
       pointsAwarded,
-      fragment: done && seq != null && fragBySeq.has(seq)
-        ? { sequence: seq, content: fragBySeq.get(seq) } : null,
+      fragment: done && seq != null && fragBySeq[seq]
+        ? { sequence: seq, content: fragBySeq[seq] } : null,
       isCurrentTarget: a.checkpoint_id === currentCheckpointId,
     });
   }
@@ -82,7 +103,7 @@ export async function getChallengeDetailsAction() {
   return {
     success: true,
     hasTeam: true,
-    currentSequence: currentCheckpointId ? (seqByCp.get(currentCheckpointId) ?? null) : null,
+    currentSequence: currentCheckpointId ? (seqByCp[currentCheckpointId] ?? null) : null,
     challenges: list,
   };
 }
@@ -133,45 +154,63 @@ export async function getProgressDetailsAction() {
   const teamId = await getTeamId(supabase, authData.user);
   if (!teamId) return { success: true, hasTeam: false };
 
-  // Fetch Event details
-  const { data: activeEvent } = await supabase
-    .from('events')
-    .select('name, end_time')
-    .limit(1)
-    .maybeSingle();
+  // Concurrently fetch event details, verifications, assignments, penalties, checkpoints, fragments, and attempts
+  const [
+    { data: activeEvent },
+    { data: verifs },
+    { data: assignments },
+    { data: penaltiesData },
+    { data: checkpoints },
+    { data: dbFragments },
+    { data: attemptsData },
+  ] = await Promise.all([
+    supabase
+      .from('events')
+      .select('name, end_time')
+      .limit(1)
+      .maybeSingle(),
+    supabase
+      .from('team_checkpoint_verifications')
+      .select('checkpoint_id, verified_at')
+      .eq('team_id', teamId),
+    supabase
+      .from('challenge_assignments')
+      .select('challenge_id, status, assigned_at, updated_at')
+      .eq('team_id', teamId),
+    supabase
+      .from('penalties')
+      .select('points_deducted')
+      .eq('team_id', teamId),
+    supabase
+      .from('map_checkpoints')
+      .select('id, label, challenge_id, display_order')
+      .order('display_order', { ascending: true }),
+    supabase
+      .from('fragments')
+      .select('sequence, content, challenge_id')
+      .order('sequence', { ascending: true }),
+    supabase
+      .from('challenge_attempts')
+      .select('points_awarded')
+      .eq('team_id', teamId),
+  ]);
 
-  // 1. Fetch checkpoints verified
-  const { data: verifs } = await supabase
-    .from('team_checkpoint_verifications')
-    .select('checkpoint_id, verified_at')
-    .eq('team_id', teamId);
+  const totalEarnedPoints = (attemptsData || []).reduce((sum: number, a: any) => sum + (a.points_awarded || 0), 0);
 
-  const verifMap = new Map((verifs || []).map(v => [v.checkpoint_id, v.verified_at]));
+  const verifMap: Record<string, string> = {};
+  for (const v of verifs || []) {
+    verifMap[v.checkpoint_id] = v.verified_at;
+  }
 
-  // 2. Fetch challenge assignments
-  const { data: assignments } = await supabase
-    .from('challenge_assignments')
-    .select('challenge_id, status, assigned_at, updated_at')
-    .eq('team_id', teamId);
+  const assignmentMap: Record<string, any> = {};
+  for (const a of assignments || []) {
+    assignmentMap[a.challenge_id] = a;
+  }
 
-  const assignmentMap = new Map((assignments || []).map(a => [a.challenge_id, a]));
   const completedChallengeIds = (assignments || [])
     .filter(a => a.status === 'SOLVED')
     .map(a => a.challenge_id);
-
-  // 3. Fetch penalties
-  const { data: penaltiesData } = await supabase
-    .from('penalties')
-    .select('points_deducted')
-    .eq('team_id', teamId);
-
   const penaltyPoints = (penaltiesData || []).reduce((acc, p) => acc + p.points_deducted, 0);
-
-  // 4. Fetch all active checkpoints, in stage order
-  const { data: checkpoints } = await supabase
-    .from('map_checkpoints')
-    .select('id, label, challenge_id, display_order')
-    .order('display_order', { ascending: true });
 
   // Resolve the team's ACTIVE checkpoint by their actual assignment status,
   // not by walking checkpoint display order — a team can be verified out of
@@ -185,10 +224,10 @@ export async function getProgressDetailsAction() {
 
   let timeline: any[] = [];
   if (activeCp) {
-    const isCpVerified = verifMap.has(activeCp.id);
-    const cpVerifiedAt = verifMap.get(activeCp.id);
+    const isCpVerified = !!verifMap[activeCp.id];
+    const cpVerifiedAt = verifMap[activeCp.id];
 
-    const asgnRow = activeCp.challenge_id ? assignmentMap.get(activeCp.challenge_id) : null;
+    const asgnRow = activeCp.challenge_id ? assignmentMap[activeCp.challenge_id] : null;
     const isCpUnlocked = !!asgnRow;
     const isCpCompleted = asgnRow?.status === 'SOLVED';
 
@@ -244,18 +283,10 @@ export async function getProgressDetailsAction() {
     ];
   }
 
-  // 5. Fetch Fragments (master content per challenge) and gate "revealed" on THIS
-  //    team's assignment status — a fragment definition existing globally does
-  //    NOT mean this team has earned it.
-  const { data: dbFragments } = await supabase
-    .from('fragments')
-    .select('sequence, content, challenge_id')
-    .order('sequence', { ascending: true });
-
   const fragments = Array.from({ length: 6 }).map((_, index) => {
     const sequenceNum = index + 1;
     const frag = (dbFragments || []).find(f => f.sequence === sequenceNum);
-    const teamSolvedThisChallenge = frag ? assignmentMap.get(frag.challenge_id)?.status === 'SOLVED' : false;
+    const teamSolvedThisChallenge = frag ? assignmentMap[frag.challenge_id]?.status === 'SOLVED' : false;
     const revealed = !!frag && teamSolvedThisChallenge;
 
     const defaultFallbacks = ['https://', 'www.', 'redacted/', '????', '????', '????'];
@@ -274,10 +305,11 @@ export async function getProgressDetailsAction() {
     eventName: activeEvent?.name || 'HUNTSCAPE 2026',
     endTimeISO: activeEvent?.end_time || null,
     stats: {
-      checkpointsVerified: verifMap.size,
+      checkpointsVerified: Object.keys(verifMap).length,
       challengesCompleted,
       fragmentsRevealed: fragments.filter(f => f.revealed).length,
       penaltyPoints,
+      totalPoints: Math.max(0, totalEarnedPoints - penaltyPoints),
       hintsUsed: 0,
       currentStage: Math.min(6, challengesCompleted + 1)
     },

@@ -13,7 +13,8 @@ import {
   Mail, 
   Compass, 
   ArrowLeft,
-  Sparkles
+  Sparkles,
+  X
 } from 'lucide-react';
 import { createTeamAction } from '@/lib/actions/team';
 
@@ -33,6 +34,14 @@ export default function CreateTeamFormClient({ user }: CreateTeamFormClientProps
   const [generatedTeam, setGeneratedTeam] = useState<any>(null);
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+
+  const handleClose = () => {
+    if (typeof window !== 'undefined' && window.history.length > 1 && document.referrer.includes(window.location.host)) {
+      router.back();
+    } else {
+      router.push('/register-team');
+    }
+  };
 
   const handleContinue = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -61,7 +70,8 @@ export default function CreateTeamFormClient({ user }: CreateTeamFormClientProps
 
   const getInviteLink = () => {
     if (!generatedTeam) return '';
-    return `${window.location.origin}/register-team/join?code=${generatedTeam.team_code}`;
+    const base = typeof window !== 'undefined' ? window.location.origin : '';
+    return `${base}/register-team/join?code=${generatedTeam.team_code}`;
   };
 
   const copyCodeToClipboard = () => {
@@ -116,10 +126,19 @@ export default function CreateTeamFormClient({ user }: CreateTeamFormClientProps
 
       {step === 1 ? (
         <form onSubmit={handleContinue} className="glass-panel rounded-3xl p-8 border border-cyan-500/10 space-y-6 shadow-xl relative overflow-hidden">
-          <div className="absolute top-0 right-0 -mt-8 -mr-8 w-24 h-24 bg-cyan/5 rounded-full blur-xl" />
+          <button
+            type="button"
+            onClick={handleClose}
+            aria-label="Close create team prompt"
+            title="Close"
+            className="absolute top-6 right-6 p-2 rounded-xl text-gray-400 hover:text-white hover:bg-gray-800/70 border border-transparent hover:border-gray-700 transition-all cursor-pointer z-10"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <div className="absolute top-0 right-0 -mt-8 -mr-8 w-24 h-24 bg-cyan/5 rounded-full blur-xl pointer-events-none" />
           
           {/* Header */}
-          <div className="space-y-1">
+          <div className="space-y-1 pr-10">
             <h2 className="text-xl font-black text-white uppercase tracking-wider">
               Create Your Crew
             </h2>
@@ -169,24 +188,42 @@ export default function CreateTeamFormClient({ user }: CreateTeamFormClientProps
             </div>
           </div>
 
-          <button
-            type="submit"
-            disabled={isLoading}
-            className="w-full rounded-xl bg-cyan py-3.5 text-xs font-black uppercase tracking-wider text-slate-950 shadow-md shadow-cyan-dim hover:bg-cyan/95 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-          >
-            {isLoading ? (
-              <span className="animate-pulse">Accessing database...</span>
-            ) : (
-              <>
-                Continue
-                <ArrowRight className="h-4 w-4" />
-              </>
-            )}
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={handleClose}
+              className="btn-cyber-outline w-1/3 rounded-xl py-3.5 text-xs font-bold uppercase tracking-wider text-gray-400 hover:text-white cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="btn-cyber-primary flex-1 rounded-xl py-3.5 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              {isLoading ? (
+                <span className="animate-pulse">Accessing database...</span>
+              ) : (
+                <>
+                  Continue
+                  <ArrowRight className="h-4 w-4" />
+                </>
+              )}
+            </button>
+          </div>
         </form>
       ) : (
         <div className="glass-panel rounded-3xl p-8 border border-cyan-500/10 space-y-6 shadow-xl relative overflow-hidden">
-          <div className="absolute top-0 right-0 -mt-8 -mr-8 w-24 h-24 bg-magenta/5 rounded-full blur-xl" />
+          <button
+            type="button"
+            onClick={() => router.push('/team')}
+            aria-label="Close"
+            title="Close"
+            className="absolute top-6 right-6 p-2 rounded-xl text-gray-400 hover:text-white hover:bg-gray-800/70 border border-transparent hover:border-gray-700 transition-all cursor-pointer z-10"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <div className="absolute top-0 right-0 -mt-8 -mr-8 w-24 h-24 bg-magenta/5 rounded-full blur-xl pointer-events-none" />
 
           {/* Success Header */}
           <div className="text-center space-y-2">
@@ -218,7 +255,7 @@ export default function CreateTeamFormClient({ user }: CreateTeamFormClientProps
           <div className="grid grid-cols-2 gap-3 text-xs">
             <button
               onClick={copyCodeToClipboard}
-              className="flex items-center justify-center gap-2 rounded-xl border border-gray-800 bg-gray-900/60 hover:bg-gray-800 px-4 py-3 font-semibold text-gray-200 transition-all cursor-pointer"
+              className="flex items-center justify-center gap-2 rounded-xl border border-cyan-500/30 bg-gray-900/80 hover:bg-cyan-500/15 hover:border-cyan-500/60 px-4 py-3 font-semibold text-gray-200 transition-all cursor-pointer"
             >
               {copiedCode ? <Check className="h-4 w-4 text-cyan" /> : <Copy className="h-4 w-4 text-gray-400" />}
               {copiedCode ? 'Copied' : 'Copy Code'}
@@ -226,7 +263,7 @@ export default function CreateTeamFormClient({ user }: CreateTeamFormClientProps
 
             <button
               onClick={copyLinkToClipboard}
-              className="flex items-center justify-center gap-2 rounded-xl border border-gray-800 bg-gray-900/60 hover:bg-gray-800 px-4 py-3 font-semibold text-gray-200 transition-all cursor-pointer"
+              className="flex items-center justify-center gap-2 rounded-xl border border-cyan-500/30 bg-gray-900/80 hover:bg-cyan-500/15 hover:border-cyan-500/60 px-4 py-3 font-semibold text-gray-200 transition-all cursor-pointer"
             >
               {copiedLink ? <Check className="h-4 w-4 text-cyan" /> : <Copy className="h-4 w-4 text-gray-400" />}
               {copiedLink ? 'Link Copied' : 'Copy Link'}
@@ -268,7 +305,7 @@ export default function CreateTeamFormClient({ user }: CreateTeamFormClientProps
 
           <button
             onClick={() => router.push('/team')}
-            className="w-full text-center rounded-xl bg-cyan py-3.5 text-xs font-black uppercase tracking-wider text-slate-950 shadow-md shadow-cyan-dim hover:bg-cyan/95 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+            className="btn-cyber-primary w-full text-center rounded-xl py-3.5 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer"
           >
             Go to Team Page
             <ArrowRight className="h-4 w-4" />

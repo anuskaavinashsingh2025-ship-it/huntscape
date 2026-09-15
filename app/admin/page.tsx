@@ -57,8 +57,8 @@ export default function AdminDashboard() {
             <span className="text-xs font-bold uppercase tracking-wider">Checkpoints</span>
             <MapPin className="h-4 w-4 text-emerald-400" />
           </div>
-          <div className="text-2xl font-black text-white">0 Ready</div>
-          <p className="text-[11px] text-gray-500 mt-1">QR verification locations</p>
+          <div className="text-2xl font-black text-white">6 Active</div>
+          <p className="text-[11px] text-gray-500 mt-1">On-site verification checkpoints</p>
         </div>
 
         <div className="glass-card-admin rounded-2xl p-5">

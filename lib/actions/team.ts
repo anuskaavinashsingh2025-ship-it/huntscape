@@ -1,11 +1,9 @@
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
-import { cookies } from 'next/headers';
-import { redirect } from 'next/navigation';
-import { randomUUID } from 'crypto';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { revalidatePath } from 'next/cache';
 
-// Mock generator for team code
 function generateTeamCode(): string {
   const chars = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
   let randomPart = '';
@@ -20,61 +18,6 @@ export async function createTeamAction(teamName: string) {
     return { success: false, error: 'Team name must be at least 2 characters.' };
   }
 
-  const cookieStore = await cookies();
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-
-  // --- MOCK MODE HANDLING ---
-  if (!supabaseUrl) {
-    const demoCookie = cookieStore.get('huntscape_demo_user');
-    if (!demoCookie) {
-      return { success: false, error: 'Unauthorized' };
-    }
-    const user = JSON.parse(demoCookie.value);
-
-    // Check if user is already in a team
-    const demoTeamsCookie = cookieStore.get('huntscape_demo_teams');
-    let teams = [];
-    if (demoTeamsCookie) {
-      try {
-        teams = JSON.parse(demoTeamsCookie.value);
-      } catch {
-        // ignore
-      }
-    }
-
-    const userAlreadyInTeam = teams.some((t: any) =>
-      t.leader_id === user.id || t.members.some((m: any) => m.id === user.id)
-    );
-
-    if (userAlreadyInTeam) {
-      return { success: false, error: 'You are already in a team.' };
-    }
-
-    const teamCode = generateTeamCode();
-    const newTeam = {
-      id: Math.random().toString(36).substring(7),
-      team_name: teamName,
-      team_code: teamCode,
-      leader_id: user.id,
-      leader_name: user.name,
-      status: 'FORMING',
-      members: [
-        { id: user.id, name: user.name, registration_number: user.registration_number, role_in_team: 'LEADER' }
-      ]
-    };
-
-    teams.push(newTeam);
-    cookieStore.set('huntscape_demo_teams', JSON.stringify(teams), { path: '/' });
-
-    // Also update demo user's cookie to hold team code/status
-    user.team_id = newTeam.id;
-    user.team_code = newTeam.team_code;
-    cookieStore.set('huntscape_demo_user', JSON.stringify(user), { path: '/' });
-
-    return { success: true, team: newTeam };
-  }
-
-  // --- SUPABASE LIVE MODE ---
   const supabase = await createClient();
   const { data: authData } = await supabase.auth.getUser();
   if (!authData.user) {
@@ -98,73 +41,104 @@ export async function createTeamAction(teamName: string) {
   const { data: activeEvent, error: eventError } = await supabase
     .from('events')
     .select('id')
-    .eq('status', 'REGISTRATION_OPEN')
+    .eq('status', 'LIVE')
     .limit(1)
     .maybeSingle();
 
-  if (eventError || !activeEvent) {
-    return {
-      success: false,
-      error: 'The HUNTSCAPE event is not currently available for registration.'
-    };
+  let eventId = activeEvent?.id;
+
+  if (!eventId) {
+    const { data: fallbackEvent } = await supabase
+      .from('events')
+      .select('id')
+      .limit(1)
+      .maybeSingle();
+    eventId = fallbackEvent?.id;
   }
 
-  const eventId = activeEvent.id;
+  if (!eventId) {
+    const newEventId = crypto.randomUUID();
+    const { error: createEventError } = await supabase
+      .from('events')
+      .insert({
+        id: newEventId,
+        name: 'HUNTSCAPE CAMPUS 2026',
+        status: 'LIVE'
+      });
+    if (createEventError) {
+      return { success: false, error: 'Failed to initialize campus event.' };
+    }
+    eventId = newEventId;
+  }
 
-  // 3. Generate a client-side UUID for the team and insert
-  const teamId = randomUUID();
+  // 3. Generate a distinct random team code
   let teamCode = generateTeamCode();
-  let insertSuccess = false;
+  let codeExists = true;
   let attempts = 0;
 
-  while (!insertSuccess && attempts < 5) {
-    attempts++;
-    const { error: insertError } = await supabase
+  while (codeExists && attempts < 5) {
+    const { data: existingCode } = await supabase
       .from('teams')
-      .insert({
-        id: teamId,
-        event_id: eventId,
-        team_code: teamCode,
-        team_name: teamName,
-        leader_id: userId
-      });
+      .select('id')
+      .eq('team_code', teamCode)
+      .maybeSingle();
 
-    if (insertError) {
-      if (insertError.code === '23505') { // unique violation
-        teamCode = generateTeamCode();
-        continue;
-      }
-      return { success: false, error: 'Failed to create team: ' + insertError.message };
+    if (!existingCode) {
+      codeExists = false;
+    } else {
+      teamCode = generateTeamCode();
+      attempts++;
     }
-
-    insertSuccess = true;
   }
 
-  // 4. Add leader to team_members
-  const { error: memberError } = await supabase
+  const newTeamId = crypto.randomUUID();
+
+  // 4. Create the team
+  const { error: teamInsertError } = await supabase
+    .from('teams')
+    .insert({
+      id: newTeamId,
+      event_id: eventId,
+      team_name: teamName.trim(),
+      team_code: teamCode,
+      leader_id: userId,
+      status: 'REGISTERED'
+    });
+
+  if (teamInsertError) {
+    return { success: false, error: teamInsertError.message };
+  }
+
+  // 5. Add user as LEADER in team_members
+  const { error: memberInsertError } = await supabase
     .from('team_members')
     .insert({
-      team_id: teamId,
+      team_id: newTeamId,
       user_id: userId,
       role_in_team: 'LEADER'
     });
 
-  if (memberError) {
-    // Rollback team creation if member insertion fails
-    await supabase.from('teams').delete().eq('id', teamId);
-    return { success: false, error: 'Failed to assign team leader: ' + memberError.message };
+  if (memberInsertError) {
+    await supabase.from('teams').delete().eq('id', newTeamId);
+    return { success: false, error: memberInsertError.message };
   }
 
-  return {
-    success: true,
-    team: {
-      id: teamId,
-      team_name: teamName,
-      team_code: teamCode,
-      leader_id: userId
-    }
-  };
-}
+    revalidatePath('/dashboard');
+    revalidatePath('/team');
+    revalidatePath('/profile');
+    revalidatePath('/', 'layout');
+
+    return {
+      success: true,
+      team: {
+        id: newTeamId,
+        team_name: teamName.trim(),
+        team_code: teamCode,
+        leader_id: userId,
+        status: 'REGISTERED'
+      }
+    };
+  }
 
 export async function joinTeamAction(teamCode: string) {
   if (!teamCode || teamCode.trim().length === 0) {
@@ -172,70 +146,6 @@ export async function joinTeamAction(teamCode: string) {
   }
 
   const formattedCode = teamCode.trim().toUpperCase();
-  const cookieStore = await cookies();
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-
-  // --- MOCK MODE HANDLING ---
-  if (!supabaseUrl) {
-    const demoCookie = cookieStore.get('huntscape_demo_user');
-    if (!demoCookie) {
-      return { success: false, error: 'Unauthorized' };
-    }
-    const user = JSON.parse(demoCookie.value);
-
-    // Fetch mock teams
-    const demoTeamsCookie = cookieStore.get('huntscape_demo_teams');
-    let teams = [];
-    if (demoTeamsCookie) {
-      try {
-        teams = JSON.parse(demoTeamsCookie.value);
-      } catch {
-        // ignore
-      }
-    }
-
-    // Check if user is already in a team
-    const userAlreadyInTeam = teams.some((t: any) =>
-      t.leader_id === user.id || t.members.some((m: any) => m.id === user.id)
-    );
-
-    if (userAlreadyInTeam) {
-      return { success: false, error: 'You are already in a team.' };
-    }
-
-    // Find team by code
-    const targetTeam = teams.find((t: any) => t.team_code.toUpperCase() === formattedCode);
-    if (!targetTeam) {
-      return { success: false, error: 'Invalid team code. Team not found.' };
-    }
-
-    if (targetTeam.members.length >= 4) {
-      return { success: false, error: 'Team is full. Maximum team size is 4.' };
-    }
-
-    // Add member
-    targetTeam.members.push({
-      id: user.id,
-      name: user.name,
-      registration_number: user.registration_number,
-      role_in_team: 'MEMBER'
-    });
-
-    if (targetTeam.members.length >= 2) {
-      targetTeam.status = 'READY';
-    }
-
-    cookieStore.set('huntscape_demo_teams', JSON.stringify(teams), { path: '/' });
-
-    // Update user's demo session
-    user.team_id = targetTeam.id;
-    user.team_code = targetTeam.team_code;
-    cookieStore.set('huntscape_demo_user', JSON.stringify(user), { path: '/' });
-
-    return { success: true, team: targetTeam };
-  }
-
-  // --- SUPABASE LIVE MODE ---
   const supabase = await createClient();
   const { data: authData } = await supabase.auth.getUser();
   if (!authData.user) {
@@ -273,7 +183,7 @@ export async function joinTeamAction(teamCode: string) {
     return { success: false, error: 'Invalid team code. Team not found.' };
   }
 
-  // 3. Try to join. Triggers on database enforce capacity and leader counts.
+  // 3. Try to join
   const { error: joinError } = await supabase
     .from('team_members')
     .insert({
@@ -283,7 +193,6 @@ export async function joinTeamAction(teamCode: string) {
     });
 
   if (joinError) {
-    // If the database trigger rejects the insert (e.g. team full)
     const errorMsg = joinError.message.includes('Team is full')
       ? 'Team is full. Maximum team size is 4.'
       : joinError.message;
@@ -301,54 +210,15 @@ export async function joinTeamAction(teamCode: string) {
     await supabase.from('teams').update({ status: 'ACTIVE' }).eq('id', team.id);
   }
 
+  revalidatePath('/dashboard');
+  revalidatePath('/team');
+  revalidatePath('/profile');
+  revalidatePath('/', 'layout');
+
   return { success: true, team };
 }
 
 export async function getTeamDetailsAction() {
-  const cookieStore = await cookies();
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-
-  // --- MOCK MODE ---
-  if (!supabaseUrl) {
-    const demoCookie = cookieStore.get('huntscape_demo_user');
-    if (!demoCookie) {
-      return { success: false, hasTeam: false };
-    }
-    const user = JSON.parse(demoCookie.value);
-
-    const demoTeamsCookie = cookieStore.get('huntscape_demo_teams');
-    if (!demoTeamsCookie) {
-      return { success: true, hasTeam: false };
-    }
-
-    try {
-      const teams = JSON.parse(demoTeamsCookie.value);
-      const userTeam = teams.find((t: any) =>
-        t.leader_id === user.id || t.members.some((m: any) => m.id === user.id)
-      );
-
-      if (!userTeam) {
-        return { success: true, hasTeam: false };
-      }
-
-      return {
-        success: true,
-        hasTeam: true,
-        team: {
-          id: userTeam.id,
-          team_name: userTeam.team_name,
-          team_code: userTeam.team_code,
-          status: userTeam.members.length >= 2 ? 'READY' : 'FORMING',
-          leader_id: userTeam.leader_id,
-        },
-        members: userTeam.members
-      };
-    } catch {
-      return { success: true, hasTeam: false };
-    }
-  }
-
-  // --- SUPABASE LIVE ---
   const supabase = await createClient();
   const { data: authData } = await supabase.auth.getUser();
   if (!authData.user) {
@@ -368,27 +238,31 @@ export async function getTeamDetailsAction() {
     return { success: true, hasTeam: false };
   }
 
-  // Get team details
-  const { data: team } = await supabase
-    .from('teams')
-    .select('*')
-    .eq('id', membership.team_id)
-    .single();
+  // Get team details and team members concurrently
+  const [{ data: team }, { data: membersRaw }] = await Promise.all([
+    supabase
+      .from('teams')
+      .select('*')
+      .eq('id', membership.team_id)
+      .maybeSingle(),
+    supabase
+      .from('team_members')
+      .select(`
+        id,
+        user_id,
+        role_in_team,
+        joined_at,
+        profiles (
+          name,
+          registration_number
+        )
+      `)
+      .eq('team_id', membership.team_id)
+  ]);
 
-  // Get team members with their profiles
-  const { data: membersRaw } = await supabase
-    .from('team_members')
-    .select(`
-      id,
-      user_id,
-      role_in_team,
-      joined_at,
-      profiles (
-        name,
-        registration_number
-      )
-    `)
-    .eq('team_id', membership.team_id);
+  if (!team) {
+    return { success: true, hasTeam: false };
+  }
 
   const members = (membersRaw || []).map((m: any) => ({
     id: m.user_id,
@@ -399,10 +273,13 @@ export async function getTeamDetailsAction() {
   }));
 
   const teamStatus = members.length >= 2 ? 'READY' : 'FORMING';
+  const isLeader = team.leader_id === userId || members.some((m: any) => m.id === userId && m.role_in_team === 'LEADER');
 
   return {
     success: true,
     hasTeam: true,
+    currentUserId: userId,
+    isLeader,
     team: {
       id: team.id,
       team_name: team.team_name,
@@ -415,72 +292,85 @@ export async function getTeamDetailsAction() {
 }
 
 export async function leaveTeamAction() {
-  const cookieStore = await cookies();
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-
-  // --- MOCK MODE ---
-  if (!supabaseUrl) {
-    const demoCookie = cookieStore.get('huntscape_demo_user');
-    if (!demoCookie) return { success: false };
-    const user = JSON.parse(demoCookie.value);
-
-    const demoTeamsCookie = cookieStore.get('huntscape_demo_teams');
-    if (demoTeamsCookie) {
-      try {
-        let teams = JSON.parse(demoTeamsCookie.value);
-        const teamIndex = teams.findIndex((t: any) =>
-          t.leader_id === user.id || t.members.some((m: any) => m.id === user.id)
-        );
-
-        if (teamIndex > -1) {
-          const team = teams[teamIndex];
-          if (team.leader_id === user.id) {
-            // Delete team if leader leaves
-            teams.splice(teamIndex, 1);
-          } else {
-            // Remove member
-            team.members = team.members.filter((m: any) => m.id !== user.id);
-            if (team.members.length < 2) {
-              team.status = 'FORMING';
-            }
-          }
-          cookieStore.set('huntscape_demo_teams', JSON.stringify(teams), { path: '/' });
-        }
-      } catch {
-        // ignore
-      }
-    }
-
-    delete user.team_id;
-    delete user.team_code;
-    cookieStore.set('huntscape_demo_user', JSON.stringify(user), { path: '/' });
-    return { success: true };
+  const supabase = await createClient();
+  const { data: authData, error: authError } = await supabase.auth.getUser();
+  if (authError || !authData.user) {
+    return { success: false, error: 'User is not authenticated.' };
   }
 
-  // --- SUPABASE LIVE ---
-  const supabase = await createClient();
-  const { data: authData } = await supabase.auth.getUser();
-  if (!authData.user) return { success: false };
-
   const userId = authData.user.id;
+  const adminClient = createAdminClient();
 
-  const { data: member } = await supabase
+  // Look up user's squad membership
+  const { data: member, error: memberErr } = await adminClient
     .from('team_members')
     .select('*')
     .eq('user_id', userId)
-    .single();
+    .maybeSingle();
 
-  if (member) {
-    if (member.role_in_team === 'LEADER') {
-      // Delete team if leader leaves
-      await supabase.from('teams').delete().eq('id', member.team_id);
-    } else {
-      // Delete member entry
-      await supabase.from('team_members').delete().eq('user_id', userId);
+  if (memberErr) {
+    return { success: false, error: memberErr.message };
+  }
+
+  if (!member) {
+    return { success: false, error: 'You are not currently registered in any squad.' };
+  }
+
+  const teamId = member.team_id;
+  const isLeader = member.role_in_team === 'LEADER';
+
+  if (isLeader) {
+    // Team leader leaving disbands the squad across all tables in the database
+    // Explicitly delete child relations first to ensure clean cascade across all foreign keys
+    await adminClient.from('team_checkpoint_verifications').delete().eq('team_id', teamId);
+    await adminClient.from('challenge_assignments').delete().eq('team_id', teamId);
+    await adminClient.from('challenge_attempts').delete().eq('team_id', teamId);
+    await adminClient.from('team_fragments').delete().eq('team_id', teamId);
+    await adminClient.from('penalties').delete().eq('team_id', teamId);
+    await adminClient.from('notifications').delete().eq('team_id', teamId);
+    await adminClient.from('team_members').delete().eq('team_id', teamId);
+
+    const { error: teamDeleteError } = await adminClient
+      .from('teams')
+      .delete()
+      .eq('id', teamId);
+
+    if (teamDeleteError) {
+      return { success: false, error: `Failed to disband squad from database: ${teamDeleteError.message}` };
+    }
+  } else {
+    // Regular squad member leaves
+    const { error: leaveError } = await adminClient
+      .from('team_members')
+      .delete()
+      .eq('user_id', userId)
+      .eq('team_id', teamId);
+
+    if (leaveError) {
+      return { success: false, error: `Failed to leave squad: ${leaveError.message}` };
+    }
+
+    // Downgrade status if remaining members is below 2
+    const { data: remainingMembers } = await adminClient
+      .from('team_members')
+      .select('id')
+      .eq('team_id', teamId);
+
+    if ((remainingMembers?.length || 0) < 2) {
+      await adminClient.from('teams').update({ status: 'REGISTERED' }).eq('id', teamId);
     }
   }
 
-  return { success: true };
+  // Invalidate Next.js cache so all pages update immediately
+  revalidatePath('/dashboard');
+  revalidatePath('/team');
+  revalidatePath('/profile');
+  revalidatePath('/map');
+  revalidatePath('/challenge');
+  revalidatePath('/progress');
+  revalidatePath('/', 'layout');
+
+  return { success: true, isDisbanded: isLeader };
 }
 
 export async function getTeamByCodeAction(teamCode: string) {
@@ -489,36 +379,6 @@ export async function getTeamByCodeAction(teamCode: string) {
   }
 
   const formattedCode = teamCode.trim().toUpperCase();
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-
-  // --- MOCK MODE ---
-  if (!supabaseUrl) {
-    const cookieStore = await cookies();
-    const demoTeamsCookie = cookieStore.get('huntscape_demo_teams');
-    if (!demoTeamsCookie) {
-      return { success: false, error: 'Team not found.' };
-    }
-    try {
-      const teams = JSON.parse(demoTeamsCookie.value);
-      const team = teams.find((t: any) => t.team_code.toUpperCase() === formattedCode);
-      if (!team) {
-        return { success: false, error: 'Invalid team code. Team not found.' };
-      }
-      return {
-        success: true,
-        team: {
-          team_name: team.team_name,
-          team_code: team.team_code,
-          member_count: team.members.length,
-          max_size: 4
-        }
-      };
-    } catch {
-      return { success: false, error: 'Failed to look up team.' };
-    }
-  }
-
-  // --- SUPABASE LIVE ---
   const supabase = await createClient();
   const { data: team, error: lookupError } = await supabase
     .rpc('get_team_by_code', { code: formattedCode })
@@ -550,40 +410,23 @@ export async function getTeamByCodeAction(teamCode: string) {
 
 // ADMIN ACTION: Get all teams with members
 export async function getAllTeamsWithMembersAction() {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-
-  // --- MOCK MODE ---
-  if (!supabaseUrl) {
-    const cookieStore = await cookies();
-    const demoTeamsCookie = cookieStore.get('huntscape_demo_teams');
-    if (!demoTeamsCookie) {
-      return { success: true, teams: [] };
-    }
-    try {
-      const teams = JSON.parse(demoTeamsCookie.value);
-      return { success: true, teams };
-    } catch {
-      return { success: false, error: 'Failed to parse demo teams' };
-    }
-  }
-
-  // --- LIVE SUPABASE ---
   const supabase = await createClient();
   const { data: authData } = await supabase.auth.getUser();
   if (!authData.user) return { success: false, error: 'Unauthorized' };
 
-  // Verify admin
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('role')
-    .eq('id', authData.user.id)
-    .single();
-
-  const { data: adminRecord } = await supabase
-    .from('admin_users')
-    .select('active')
-    .eq('user_id', authData.user.id)
-    .single();
+  // Verify admin concurrently
+  const [{ data: profile }, { data: adminRecord }] = await Promise.all([
+    supabase
+      .from('profiles')
+      .select('role')
+      .eq('id', authData.user.id)
+      .maybeSingle(),
+    supabase
+      .from('admin_users')
+      .select('active')
+      .eq('user_id', authData.user.id)
+      .maybeSingle(),
+  ]);
 
   const isAdmin = profile?.role === 'ADMIN' || (adminRecord && adminRecord.active === true);
   if (!isAdmin) return { success: false, error: 'Forbidden: Admin access required' };

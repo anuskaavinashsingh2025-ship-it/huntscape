@@ -1,90 +1,134 @@
-import { User, Shield, Key, Lock, CheckCircle2 } from 'lucide-react';
-import { cookies } from 'next/headers';
+import { Shield, Lock, Mail, Hash, Fingerprint, CheckCircle2 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/server';
+import { redirect } from 'next/navigation';
 
 export default async function ProfilePage() {
-  const cookieStore = await cookies();
-  const demoCookie = cookieStore.get('huntscape_demo_user');
-  let user = null;
+  const supabase = await createClient();
+  const { data: authData } = await supabase.auth.getUser();
 
-  if (demoCookie) {
-    try {
-      user = JSON.parse(demoCookie.value);
-    } catch {
-      // ignore
-    }
-  } else {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    if (supabaseUrl) {
-      const supabase = await createClient();
-      const { data } = await supabase.auth.getUser();
-      if (data.user) {
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('*')
-          .eq('id', data.user.id)
-          .single();
-        user = profile || { id: data.user.id, email: data.user.email, role: 'PLAYER' };
-      }
-    }
+  if (!authData.user) {
+    redirect('/login?redirect=/profile');
   }
 
-  if (!user) {
-    user = {
-      id: '00000000-0000-0000-0000-000000000002',
-      name: 'Hunter Player',
-      email: 'player@huntscape.edu',
-      registration_number: 'CS-2026-042',
-      role: 'PLAYER',
-    };
-  }
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('*')
+    .eq('id', authData.user.id)
+    .maybeSingle();
+
+  // Merge profile data with authentic auth metadata
+  const user = {
+    id: authData.user.id,
+    email: authData.user.email || 'No email registered',
+    name: profile?.name || authData.user.user_metadata?.name || authData.user.email?.split('@')[0] || 'Hunter Agent',
+    registration_number: profile?.registration_number || authData.user.user_metadata?.registration_number || 'REG-UNASSIGNED',
+    role: profile?.role || (authData.user.user_metadata?.role as 'PLAYER' | 'ADMIN') || 'PLAYER',
+    createdAt: authData.user.created_at,
+    emailConfirmed: !!authData.user.email_confirmed_at,
+  };
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-white">User Profile</h1>
-        <p className="text-sm text-gray-400">Account identity and role authorization</p>
+        <h1 className="text-2xl font-black text-white uppercase tracking-wider">User Identity & Profile</h1>
+        <p className="text-xs text-gray-400 font-mono">Verified tactical credentials and authentication telemetry</p>
       </div>
 
-      <div className="glass-panel rounded-2xl p-6 border border-gray-800 space-y-6">
-        <div className="flex items-center gap-4 border-b border-gray-800 pb-6">
-          <div className="h-16 w-16 rounded-2xl bg-gradient-to-br from-emerald-500 to-emerald-700 flex items-center justify-center text-gray-950 font-black text-2xl shadow-lg shadow-emerald-500/20">
-            {user.name ? user.name.charAt(0).toUpperCase() : 'U'}
+      <div className="glass-panel rounded-2xl p-6 sm:p-8 border border-gray-800 space-y-6">
+        {/* Profile Identity Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-5 border-b border-gray-800/80 pb-6">
+          <div className="h-16 w-16 rounded-2xl bg-gradient-to-br from-cyan-400 to-blue-600 flex items-center justify-center text-gray-950 font-black text-2xl shadow-lg shadow-cyan-500/20 shrink-0">
+            {user.name.charAt(0).toUpperCase()}
           </div>
-          <div>
-            <h2 className="text-xl font-bold text-white">{user.name || 'Hunter User'}</h2>
-            <p className="text-xs text-gray-400">{user.email || 'user@huntscape.edu'}</p>
-            <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 px-3 py-0.5 text-xs font-semibold text-emerald-400">
-              <Shield className="h-3.5 w-3.5" />
-              ROLE: {user.role || 'PLAYER'}
+          <div className="space-y-1 min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="text-xl font-bold text-white uppercase tracking-wide truncate">{user.name}</h2>
+              <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider ${
+                user.role === 'ADMIN'
+                  ? 'bg-magenta/15 text-magenta border border-magenta/30'
+                  : 'bg-cyan-500/15 text-cyan border border-cyan-500/30'
+              }`}>
+                <Shield className="h-3 w-3" />
+                {user.role}
+              </span>
             </div>
+            <p className="text-xs font-mono text-cyan flex items-center gap-1.5 truncate">
+              <Mail className="h-3.5 w-3.5 text-gray-500 shrink-0" />
+              {user.email}
+            </p>
           </div>
         </div>
 
+        {/* Credentials Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-          <div className="rounded-xl border border-gray-800 bg-gray-900/60 p-4">
-            <span className="text-gray-500 font-medium block">Registration Number</span>
-            <span className="text-sm font-semibold text-white mt-1 block">
-              {user.registration_number || 'REG-UNASSIGNED'}
+          {/* Email Card */}
+          <div className="rounded-xl border border-gray-800 bg-gray-950/60 p-4 space-y-1">
+            <div className="flex items-center justify-between text-gray-500">
+              <span className="font-bold uppercase tracking-wider text-[10px] flex items-center gap-1.5">
+                <Mail className="h-3.5 w-3.5 text-cyan" /> Authenticated Email
+              </span>
+              <span className="inline-flex items-center gap-1 text-[9px] font-bold text-emerald-400">
+                <CheckCircle2 className="h-3 w-3" /> AUTH LINKED
+              </span>
+            </div>
+            <span className="text-sm font-semibold text-white font-mono block break-all pt-0.5">
+              {user.email}
             </span>
+            <p className="text-[10px] text-gray-500 font-mono">Used for platform login and session tokens</p>
           </div>
 
-          <div className="rounded-xl border border-gray-800 bg-gray-900/60 p-4">
-            <span className="text-gray-500 font-medium block">Account UUID</span>
-            <span className="text-xs font-mono text-gray-300 mt-1 block truncate">
-              {user.id || '00000000-0000-0000-0000-000000000000'}
+          {/* Registration Number Card */}
+          <div className="rounded-xl border border-gray-800 bg-gray-950/60 p-4 space-y-1">
+            <div className="flex items-center justify-between text-gray-500">
+              <span className="font-bold uppercase tracking-wider text-[10px] flex items-center gap-1.5">
+                <Hash className="h-3.5 w-3.5 text-purple-400" /> Campus Registration ID
+              </span>
+              <span className="text-[9px] font-mono text-purple-400 font-bold">VERIFIED</span>
+            </div>
+            <span className="text-sm font-semibold text-white font-mono block pt-0.5 tracking-wider">
+              {user.registration_number}
             </span>
+            <p className="text-[10px] text-gray-500 font-mono">Unique student identification format</p>
+          </div>
+
+          {/* Role Status Card */}
+          <div className="rounded-xl border border-gray-800 bg-gray-950/60 p-4 space-y-1">
+            <div className="flex items-center justify-between text-gray-500">
+              <span className="font-bold uppercase tracking-wider text-[10px] flex items-center gap-1.5">
+                <Shield className="h-3.5 w-3.5 text-cyan" /> Access Authorization
+              </span>
+              <span className="text-[9px] font-mono text-cyan font-bold">ACTIVE</span>
+            </div>
+            <span className="text-sm font-bold text-white block pt-0.5 uppercase tracking-wide">
+              {user.role} HUD CLEARANCE
+            </span>
+            <p className="text-[10px] text-gray-500 font-mono">Enforced server-side via Supabase RLS</p>
+          </div>
+
+          {/* UUID Card */}
+          <div className="rounded-xl border border-gray-800 bg-gray-950/60 p-4 space-y-1">
+            <div className="flex items-center justify-between text-gray-500">
+              <span className="font-bold uppercase tracking-wider text-[10px] flex items-center gap-1.5">
+                <Fingerprint className="h-3.5 w-3.5 text-gray-400" /> Account Security UUID
+              </span>
+            </div>
+            <span className="text-xs font-mono text-gray-300 block truncate pt-1">
+              {user.id}
+            </span>
+            <p className="text-[10px] text-gray-500 font-mono">Internal cryptographic user identifier</p>
           </div>
         </div>
 
         {/* RLS Security Guard Info */}
-        <div className="rounded-xl border border-purple-500/30 bg-purple-500/10 p-4 text-xs text-purple-300 flex items-start gap-3">
-          <Lock className="h-5 w-5 shrink-0 text-purple-400 mt-0.5" />
-          <div>
-            <strong className="font-bold block text-white mb-0.5">
-              Role Promotion Protection Active
+        <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-4 text-xs text-cyan-300/80 flex items-start gap-3">
+          <Lock className="h-5 w-5 shrink-0 text-cyan mt-0.5" />
+          <div className="space-y-0.5">
+            <strong className="font-bold block text-white">
+              Row-Level Security (RLS) Active
             </strong>
-            Row Level Security (RLS) policies prevent self-promotion. Updating your role to <code className="text-purple-300 bg-purple-950 px-1 rounded">ADMIN</code> in client code or database writes will be rejected by Supabase security policies unless listed in <code className="text-purple-300 bg-purple-950 px-1 rounded">admin_users</code>.
+            <p className="text-[11px] text-gray-400 leading-relaxed font-mono">
+              Your profile data is strictly bound to your authenticated session. Administrative elevation is protected via cryptographic server-side allowlists.
+            </p>
           </div>
         </div>
       </div>

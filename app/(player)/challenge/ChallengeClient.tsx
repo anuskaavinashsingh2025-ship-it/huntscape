@@ -139,7 +139,7 @@ export default function ChallengeClient({ hasTeam, initialChallenges }: Challeng
         <div className="pt-2">
           <Link
             href="/team"
-            className="rounded-xl border border-cyan bg-cyan/10 hover:bg-cyan hover:text-slate-950 px-6 py-3 text-xs font-bold uppercase tracking-widest text-cyan transition-all"
+            className="btn-cyber-outline inline-flex px-6 py-3 rounded-xl text-xs font-bold uppercase tracking-widest"
           >
             Manage Team
           </Link>
@@ -318,7 +318,7 @@ const stages: Stage[] = Array.from({ length: TOTAL_STAGES }).map((_, i) => {
                   <button
                     type="submit"
                     disabled={isPending}
-                    className="rounded-xl bg-cyan hover:bg-cyan/95 px-6 py-3 text-xs font-black uppercase tracking-wider text-slate-950 shadow-md shadow-cyan-dim flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    className="btn-cyber-primary px-6 py-3 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
                     {isPending ? (
                       <>
@@ -476,7 +476,7 @@ const stages: Stage[] = Array.from({ length: TOTAL_STAGES }).map((_, i) => {
         <div className="pt-1 text-center">
           <Link
             href="/map"
-            className="inline-flex rounded-xl border border-cyan bg-cyan/10 hover:bg-cyan hover:text-slate-950 px-6 py-3 text-xs font-bold uppercase tracking-widest text-cyan transition-all items-center gap-2"
+            className="btn-cyber-outline inline-flex px-6 py-3 rounded-xl text-xs font-bold uppercase tracking-widest items-center gap-2"
           >
             <Compass className="h-4 w-4" /> Open Tactical Map
           </Link>

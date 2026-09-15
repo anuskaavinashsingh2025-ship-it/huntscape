@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { 
   Users, 
@@ -24,6 +24,8 @@ interface TeamDashboardClientProps {
   initialData: {
     success: boolean;
     hasTeam: boolean;
+    currentUserId?: string;
+    isLeader?: boolean;
     team?: any;
     members?: any[];
   };
@@ -35,13 +37,22 @@ export default function TeamDashboardClient({ initialData }: TeamDashboardClient
   const [team, setTeam] = useState(initialData.team);
   const [members, setMembers] = useState(initialData.members || []);
   const [isLoading, setIsLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [showConfirmLeave, setShowConfirmLeave] = useState(false);
+  const [origin, setOrigin] = useState('');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      setOrigin(window.location.origin);
+    }
+  }, []);
 
   const getInviteLink = () => {
     if (!team) return '';
-    return `${window.location.origin}/register-team/join?code=${team.team_code}`;
+    const base = origin || (typeof window !== 'undefined' ? window.location.origin : '');
+    return `${base}/register-team/join?code=${team.team_code}`;
   };
 
   const copyCode = () => {
@@ -59,6 +70,7 @@ export default function TeamDashboardClient({ initialData }: TeamDashboardClient
 
   const handleLeaveTeam = async () => {
     setIsLoading(true);
+    setErrorMessage(null);
     try {
       const res = await leaveTeamAction();
       if (res.success) {
@@ -67,9 +79,12 @@ export default function TeamDashboardClient({ initialData }: TeamDashboardClient
         setMembers([]);
         setShowConfirmLeave(false);
         router.refresh();
+      } else {
+        setErrorMessage(res.error || 'Failed to update squad in database. Please try again.');
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
+      setErrorMessage(err.message || 'An unexpected error occurred while communicating with the database.');
     } finally {
       setIsLoading(false);
     }
@@ -117,13 +132,13 @@ export default function TeamDashboardClient({ initialData }: TeamDashboardClient
         <div className="flex flex-col sm:flex-row gap-4 justify-center pt-4">
           <Link
             href="/register-team/create"
-            className="rounded-xl border border-cyan bg-cyan/10 hover:bg-cyan hover:text-slate-950 px-6 py-3.5 text-xs font-bold uppercase tracking-widest text-cyan transition-all flex items-center justify-center gap-2"
+            className="btn-cyber-primary px-6 py-3.5 rounded-xl text-xs font-black uppercase tracking-widest flex items-center justify-center gap-2"
           >
             Create Team
           </Link>
           <Link
             href="/register-team/join"
-            className="rounded-xl border border-magenta bg-magenta/10 hover:bg-magenta hover:text-white px-6 py-3.5 text-xs font-bold uppercase tracking-widest text-magenta transition-all flex items-center justify-center gap-2"
+            className="btn-cyber-solid-magenta px-6 py-3.5 rounded-xl text-xs font-black uppercase tracking-widest flex items-center justify-center gap-2"
           >
             Join Team
           </Link>
@@ -132,7 +147,11 @@ export default function TeamDashboardClient({ initialData }: TeamDashboardClient
     );
   }
 
-  const isLeader = team?.leader_id && members.find(m => m.role_in_team === 'LEADER')?.id === members.find(m => m.name)?.id; // Mock simplifier or matches user ID
+  const isLeader = Boolean(
+    initialData.isLeader ||
+    (team?.leader_id && initialData.currentUserId && team.leader_id === initialData.currentUserId) ||
+    members.some(m => m.id === initialData.currentUserId && m.role_in_team === 'LEADER')
+  );
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
@@ -217,12 +236,12 @@ export default function TeamDashboardClient({ initialData }: TeamDashboardClient
 
           {/* Alert check if forming */}
           {team?.status === 'FORMING' && (
-            <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-4 text-xs text-amber-300 leading-relaxed flex items-start gap-2.5">
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-300 leading-relaxed flex items-start gap-2.5">
               <AlertTriangle className="h-5 w-5 shrink-0 text-amber-400 mt-0.5" />
               <div>
-                Your squad is currently in the <strong>FORMING</strong> state. 
-                A minimum of 2 members is required to qualify for live event operations. 
-                Share your Team Code to enlist teammates.
+                Your squad is currently in the <strong>FORMING (1 / 4)</strong> state. 
+                A minimum of 2 members is required before physical checkpoint arrivals can be verified by event organizers. 
+                Share your Team Code below to enlist teammates.
               </div>
             </div>
           )}
@@ -309,11 +328,18 @@ export default function TeamDashboardClient({ initialData }: TeamDashboardClient
             <p className="text-gray-400 text-[11px]">Operations to terminate squad membership.</p>
           </div>
 
+          {errorMessage && (
+            <div className="rounded-xl border border-red-500/40 bg-red-500/15 p-3.5 text-xs text-red-300 flex items-start gap-2">
+              <AlertTriangle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
+              <span>{errorMessage}</span>
+            </div>
+          )}
+
           {showConfirmLeave ? (
             <div className="space-y-3 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-xs">
               <p className="font-semibold text-white leading-relaxed">
                 {isLeader 
-                  ? 'As Team Leader, leaving will DISBAND the team entirely and remove all current members. Are you absolutely sure?'
+                  ? 'As Team Leader, confirming will completely DISBAND the squad across all database tables, removing all challenge allocations, checkpoints, and crew members. Are you absolutely sure?'
                   : 'Are you sure you want to leave the team?'
                 }
               </p>
@@ -321,12 +347,13 @@ export default function TeamDashboardClient({ initialData }: TeamDashboardClient
                 <button
                   onClick={handleLeaveTeam}
                   disabled={isLoading}
-                  className="rounded-lg bg-red-600 hover:bg-red-500 px-3 py-1.5 font-bold text-white transition-all cursor-pointer"
+                  className="rounded-lg bg-red-600 hover:bg-red-500 px-4 py-2 font-bold text-white transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
                 >
-                  {isLoading ? 'Processing...' : 'Yes, Confirm'}
+                  {isLoading ? 'Disbanding from Database...' : 'Yes, Confirm'}
                 </button>
                 <button
-                  onClick={() => setShowConfirmLeave(false)}
+                  onClick={() => { setShowConfirmLeave(false); setErrorMessage(null); }}
+                  disabled={isLoading}
                   className="rounded-lg border border-gray-800 bg-gray-900 px-3 py-1.5 font-bold text-gray-300 transition-all cursor-pointer"
                 >
                   Cancel
@@ -335,8 +362,8 @@ export default function TeamDashboardClient({ initialData }: TeamDashboardClient
             </div>
           ) : (
             <button
-              onClick={() => setShowConfirmLeave(true)}
-              className="w-full flex items-center justify-center gap-2 rounded-xl border border-red-500/20 bg-red-500/5 hover:bg-red-500 hover:text-white py-3 text-xs font-bold uppercase tracking-wider text-red-400 transition-all cursor-pointer"
+              onClick={() => { setShowConfirmLeave(true); setErrorMessage(null); }}
+              className="w-full flex items-center justify-center gap-2 rounded-xl border border-red-500/40 bg-red-500/10 hover:bg-red-600 hover:text-white py-3 text-xs font-bold uppercase tracking-wider text-red-400 transition-all cursor-pointer"
             >
               <LogOut className="h-4 w-4" />
               {isLeader ? 'Disband / Leave Team' : 'Leave Team'}

@@ -1,23 +1,25 @@
 import Navbar from '@/components/Navbar';
 import Link from 'next/link';
 import { UserPlus, Shield, User } from 'lucide-react';
-import { cookies } from 'next/headers';
+import { createClient } from '@/lib/supabase/server';
 import RegisterForm from '@/components/RegisterForm';
 
 export default async function RegisterPage() {
-  const cookieStore = await cookies();
-  const demoCookie = cookieStore.get('huntscape_demo_user');
+  const supabase = await createClient();
+  const { data: authData } = await supabase.auth.getUser();
   let currentUser = null;
-  if (demoCookie) {
-    try {
-      currentUser = JSON.parse(demoCookie.value);
-    } catch {
-      // ignore
-    }
+
+  if (authData.user) {
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', authData.user.id)
+      .maybeSingle();
+    currentUser = profile || { email: authData.user.email, role: 'PLAYER' };
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#090d16] text-gray-100 selection:bg-emerald-500 selection:text-gray-950">
+    <div className="min-h-screen flex flex-col bg-[#050811] text-gray-100 selection:bg-cyan-500 selection:text-black">
       <Navbar user={currentUser} />
 
       <main className="flex-1 max-w-md w-full mx-auto px-4 py-12 flex flex-col justify-center">
