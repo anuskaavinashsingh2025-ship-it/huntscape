@@ -5,39 +5,23 @@ import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 
 export default async function CreateTeamPage() {
-  const cookieStore = await cookies();
-  const demoCookie = cookieStore.get('huntscape_demo_user');
-  let user = null;
+  const supabase = await createClient();
+  const { data: authData } = await supabase.auth.getUser();
 
-  if (demoCookie) {
-    try {
-      user = JSON.parse(demoCookie.value);
-    } catch {
-      // ignore
-    }
-  } else {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    if (supabaseUrl) {
-      const supabase = await createClient();
-      const { data } = await supabase.auth.getUser();
-      if (data.user) {
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('*')
-          .eq('id', data.user.id)
-          .single();
-        user = profile || { email: data.user.email, role: 'PLAYER' };
-      }
-    }
-  }
-
-  // Redirect if unauthenticated
-  if (!user) {
+  if (!authData.user) {
     redirect('/login?redirect=/register-team/create');
   }
 
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('*')
+    .eq('id', authData.user.id)
+    .single();
+
+  const user = profile || { email: authData.user.email, role: 'PLAYER' };
+
   return (
-    <div className="min-h-screen flex flex-col bg-[#050811] text-gray-100 selection:bg-cyan-500 selection:text-gray-950">
+    <div className="min-h-screen flex flex-col bg-[#050811] text-gray-100 selection:bg-cyan-500 selection:text-black">
       <Navbar user={user} />
 
       <main className="flex-1 max-w-lg w-full mx-auto px-4 py-12 flex flex-col justify-center">

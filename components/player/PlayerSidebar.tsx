@@ -33,13 +33,13 @@ export default function PlayerSidebar() {
             <Link
               key={item.href}
               href={item.href}
-              className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all ${
+              className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all outline-none focus:outline-none focus:ring-0 select-none ${
                 isActive
-                  ? 'bg-gradient-to-r from-emerald-500/20 to-emerald-500/5 text-emerald-400 border border-emerald-500/30 shadow-md shadow-emerald-500/10'
-                  : 'text-gray-400 hover:bg-gray-800/50 hover:text-gray-200'
+                  ? 'bg-cyan-500/15 text-cyan border border-cyan-500/30 shadow-md shadow-cyan-500/10'
+                  : 'border border-transparent text-gray-400 hover:bg-gray-800/50 hover:text-gray-200'
               }`}
             >
-              <Icon className={`h-4 w-4 ${isActive ? 'text-emerald-400' : 'text-gray-500'}`} />
+              <Icon className={`h-4 w-4 ${isActive ? 'text-cyan' : 'text-gray-500'}`} />
               {item.name}
             </Link>
           );

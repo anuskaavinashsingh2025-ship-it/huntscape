@@ -18,15 +18,15 @@ export default async function AdminChallengesPage() {
     supabase.from('challenge_solutions').select('challenge_id, correct_answer'),
   ]);
 
-  const answerById = new Map<string, string>();
-  for (const s of solutions || []) answerById.set(s.challenge_id, s.correct_answer);
+  const answerById: Record<string, string> = {};
+  for (const s of solutions || []) answerById[s.challenge_id] = s.correct_answer;
 
-  const counts = new Map<string, number>();
+  const counts: Record<string, number> = {};
   for (const c of challenges || []) {
     const cat = categoryOf(c.title);
-    counts.set(cat, (counts.get(cat) || 0) + 1);
+    counts[cat] = (counts[cat] || 0) + 1;
   }
-  const categories = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  const categories = Object.entries(counts).sort((a, b) => b[1] - a[1]);
   const total = challenges?.length || 0;
 
   return (
@@ -74,7 +74,7 @@ export default async function AdminChallengesPage() {
                   {c.description}
                 </td>
                 <td className="p-3 whitespace-nowrap font-mono text-green-300">
-                  {answerById.get(c.id) ?? <span className="text-red-400">— no solution —</span>}
+                  {answerById[c.id] ?? <span className="text-red-400">— no solution —</span>}
                 </td>
                 <td className="p-3 text-right text-gray-400">{c.points}</td>
               </tr>

@@ -21,34 +21,21 @@ import { cookies } from 'next/headers';
 import { createClient } from '@/lib/supabase/server';
 
 export default async function Home() {
-  const cookieStore = await cookies();
-  const demoCookie = cookieStore.get('huntscape_demo_user');
+  const supabase = await createClient();
+  const { data: authData } = await supabase.auth.getUser();
   let user = null;
 
-  if (demoCookie) {
-    try {
-      user = JSON.parse(demoCookie.value);
-    } catch {
-      // ignore
-    }
-  } else {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    if (supabaseUrl) {
-      const supabase = await createClient();
-      const { data } = await supabase.auth.getUser();
-      if (data.user) {
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('*')
-          .eq('id', data.user.id)
-          .single();
-        user = profile || { email: data.user.email, role: 'PLAYER' };
-      }
-    }
+  if (authData.user) {
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', authData.user.id)
+      .maybeSingle();
+    user = profile || { email: authData.user.email, role: 'PLAYER' };
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#050811] text-gray-100 selection:bg-cyan-500 selection:text-gray-950">
+    <div className="min-h-screen flex flex-col bg-[#050811] text-gray-100 selection:bg-cyan-500 selection:text-black">
       <Navbar user={user} />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-24">
@@ -88,14 +75,14 @@ export default async function Home() {
             <div className="flex flex-wrap gap-4 pt-4">
               <Link
                 href="/register-team"
-                className="flex items-center gap-2 rounded-xl bg-cyan hover:bg-cyan/95 px-6 py-3.5 text-xs font-black uppercase tracking-wider text-slate-950 shadow-lg shadow-cyan-glow hover:scale-[1.02] transition-all"
+                className="btn-cyber-primary flex items-center gap-2 rounded-xl px-6 py-3.5 text-xs font-black uppercase tracking-wider"
               >
                 Register Team
                 <ChevronRight className="h-4 w-4 stroke-[3]" />
               </Link>
               <Link
                 href="#about"
-                className="flex items-center gap-2 rounded-xl border border-gray-800 bg-gray-900/60 hover:bg-gray-800 px-6 py-3.5 text-xs font-bold uppercase tracking-wider text-gray-300 transition-all"
+                className="btn-cyber-outline flex items-center gap-2 rounded-xl px-6 py-3.5 text-xs font-bold uppercase tracking-wider"
               >
                 Event Details
               </Link>
@@ -160,7 +147,7 @@ export default async function Home() {
           </p>
           <p className="text-gray-400 text-sm sm:text-base leading-relaxed max-w-4xl">
             This is not a simple trivia hunt. It requires teamwork, cryptography, critical thinking, and physical agility. 
-            Your team must locate physical QR codes, obtain validation codes from active game inspectors, and race to open the final vault.
+            Your team must locate campus anomalies, have your arrival verified in person by an organizer stationed at the location, and race to open the final vault.
           </p>
         </section>
 
@@ -276,9 +263,8 @@ export default async function Home() {
               </h3>
               <ul className="space-y-2 text-xs text-gray-400 list-disc list-inside leading-relaxed">
                 <li>Points are awarded upon puzzle verification (Standard: <strong>100 points</strong> per challenge).</li>
-                <li><strong>Hints Penalty</strong>: Unlocking a hint deducts points from the overall pool.</li>
                 <li><strong>Incorrect Answers</strong>: Deducts points for wrong puzzle submissions.</li>
-                <li>The leaderboard updates live dynamically.</li>
+                <li>The leaderboard updates live dynamically as teams solve challenges.</li>
               </ul>
             </div>
           </div>
@@ -303,17 +289,13 @@ export default async function Home() {
               <div className="font-bold text-gray-300">The WhiteHat's Club</div>
               <div className="text-[11px] flex items-center gap-1">
                 <Mail className="h-3.5 w-3.5 text-cyan" />
-                contact@whitehatsclub.org
+                whitehats@vit.ac.in
               </div>
             </div>
           </div>
 
           <div className="flex flex-col sm:flex-row justify-between items-center border-t border-gray-900 pt-6 gap-4">
             <div>&copy; {new Date().getFullYear()} HUNTSCAPE. All rights reserved.</div>
-            <div className="flex gap-4">
-              <a href="#" className="hover:text-cyan transition-colors">Privacy Policy</a>
-              <a href="#" className="hover:text-cyan transition-colors">Terms of Service</a>
-            </div>
           </div>
         </footer>
 

@@ -6,39 +6,23 @@ import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 
 export default async function RegisterTeamLanding() {
-  const cookieStore = await cookies();
-  const demoCookie = cookieStore.get('huntscape_demo_user');
-  let user = null;
+  const supabase = await createClient();
+  const { data: authData } = await supabase.auth.getUser();
 
-  if (demoCookie) {
-    try {
-      user = JSON.parse(demoCookie.value);
-    } catch {
-      // ignore
-    }
-  } else {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    if (supabaseUrl) {
-      const supabase = await createClient();
-      const { data } = await supabase.auth.getUser();
-      if (data.user) {
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('*')
-          .eq('id', data.user.id)
-          .single();
-        user = profile || { email: data.user.email, role: 'PLAYER' };
-      }
-    }
-  }
-
-  // ENFORCE AUTHENTICATION: Redirect to login if not authenticated
-  if (!user) {
+  if (!authData.user) {
     redirect('/login?redirect=/register-team');
   }
 
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('*')
+    .eq('id', authData.user.id)
+    .single();
+
+  const user = profile || { email: authData.user.email, role: 'PLAYER' };
+
   return (
-    <div className="min-h-screen flex flex-col bg-[#050811] text-gray-100 selection:bg-cyan-500 selection:text-gray-950">
+    <div className="min-h-screen flex flex-col bg-[#050811] text-gray-100 selection:bg-cyan-500 selection:text-black">
       <Navbar user={user} />
 
       <main className="flex-1 max-w-4xl w-full mx-auto px-4 py-12 flex flex-col justify-center space-y-8">
@@ -76,7 +60,7 @@ export default async function RegisterTeamLanding() {
             
             <Link
               href="/register-team/create"
-              className="w-full text-center rounded-xl bg-cyan/10 border border-cyan py-3.5 text-xs font-bold uppercase tracking-wider text-cyan shadow-md shadow-cyan-dim hover:bg-cyan hover:text-slate-950 transition-all flex items-center justify-center gap-2 group-hover:scale-[1.01]"
+              className="btn-cyber-primary w-full text-center rounded-xl py-3.5 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
             >
               Start Crew
               <ArrowRight className="h-4 w-4" />
@@ -100,7 +84,7 @@ export default async function RegisterTeamLanding() {
             
             <Link
               href="/register-team/join"
-              className="w-full text-center rounded-xl bg-magenta/10 border border-magenta py-3.5 text-xs font-bold uppercase tracking-wider text-magenta shadow-md shadow-magenta-dim hover:bg-magenta hover:text-white transition-all flex items-center justify-center gap-2 group-hover:scale-[1.01]"
+              className="btn-cyber-solid-magenta w-full text-center rounded-xl py-3.5 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
             >
               Enter Code
               <ArrowRight className="h-4 w-4" />

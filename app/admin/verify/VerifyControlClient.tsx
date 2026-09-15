@@ -431,7 +431,11 @@ export default function VerifyControlClient({
                 </div>
 
                 {/* Approve arrival & serve a random question — only at the team's current target */}
-                {(checkpointStatus.status === 'TARGET' || checkpointStatus.status === 'VERIFIED') && (
+                {selectedTeam.member_count < 2 ? (
+                  <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-300 font-medium text-center leading-relaxed">
+                    This squad is in the <strong>FORMING (1 member)</strong> state. A minimum of 2 members is required before physical checkpoint arrivals can be approved.
+                  </div>
+                ) : (checkpointStatus.status === 'TARGET' || checkpointStatus.status === 'VERIFIED') ? (
                   <button
                     onClick={handleApprove}
                     disabled={isSubmitting}
@@ -443,7 +447,7 @@ export default function VerifyControlClient({
                       <><ShieldCheck className="h-4.5 w-4.5" /> Approve Arrival & Serve Question</>
                     )}
                   </button>
-                )}
+                ) : null}
 
                 {/* Team is routed to a different desk */}
                 {checkpointStatus.status === 'NOT_VERIFIED' && (

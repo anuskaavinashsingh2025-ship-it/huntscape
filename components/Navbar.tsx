@@ -1,9 +1,9 @@
 'use client';
 
+import { signOut } from '@/lib/actions/auth';
+import { Compass, Flag, LayoutDashboard, LogOut, Menu, Shield, User, X } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
-import { Shield, Compass, LogOut, User, LayoutDashboard, Flag, Menu, X } from 'lucide-react';
-import { signOut } from '@/lib/actions/auth';
 
 interface NavbarProps {
   user?: {
@@ -19,7 +19,7 @@ export default function Navbar({ user }: NavbarProps) {
   return (
     <header className="sticky top-0 z-50 w-full border-b border-cyan-500/10 bg-slate-950/80 backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
-        
+
         {/* Brand Logo & Wordmark */}
         <Link href="/" className="flex items-center gap-3 group">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900 border border-cyan-500/30 shadow-[0_0_15px_rgba(0,240,255,0.15)] group-hover:border-cyan-500 group-hover:scale-105 transition-all">
@@ -63,11 +63,10 @@ export default function Navbar({ user }: NavbarProps) {
           {user ? (
             <div className="flex items-center gap-3">
               {/* Role badge */}
-              <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[10px] font-bold uppercase tracking-wider ${
-                user.role === 'ADMIN'
+              <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[10px] font-bold uppercase tracking-wider ${user.role === 'ADMIN'
                   ? 'bg-magenta-dim text-magenta border border-magenta-glow'
                   : 'bg-cyan-dim text-cyan border border-cyan-glow'
-              }`}>
+                }`}>
                 {user.role === 'ADMIN' ? (
                   <>
                     <Shield className="h-3 w-3" /> ADMIN
@@ -123,11 +122,11 @@ export default function Navbar({ user }: NavbarProps) {
                 href="/login"
                 className="text-xs font-bold uppercase tracking-wider text-gray-300 hover:text-white transition-colors"
               >
-                LOGIN
+                LOGIN / SIGN UP
               </Link>
               <Link
                 href="/register-team"
-                className="rounded-xl border border-cyan bg-cyan/10 hover:bg-cyan hover:text-slate-950 px-4 py-2 text-xs font-bold uppercase tracking-widest text-cyan shadow-[0_0_15px_rgba(0,240,255,0.2)] hover:shadow-[0_0_25px_rgba(0,240,255,0.4)] transition-all"
+                className="btn-cyber-primary px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest"
               >
                 REGISTER TEAM
               </Link>
@@ -196,11 +195,11 @@ export default function Navbar({ user }: NavbarProps) {
                   className="block text-center rounded-xl bg-gray-900 border border-gray-800 py-2.5 text-white font-bold"
                   onClick={() => setIsOpen(false)}
                 >
-                  LOGIN
+                  LOGIN / SIGN UP
                 </Link>
                 <Link
                   href="/register-team"
-                  className="block text-center rounded-xl bg-cyan text-slate-950 py-2.5 font-bold tracking-widest shadow-md shadow-cyan/20"
+                  className="btn-cyber-primary block text-center rounded-xl py-2.5 font-black tracking-widest text-xs uppercase"
                   onClick={() => setIsOpen(false)}
                 >
                   REGISTER TEAM

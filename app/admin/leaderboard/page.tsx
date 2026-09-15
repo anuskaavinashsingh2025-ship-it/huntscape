@@ -13,18 +13,18 @@ export default async function AdminLeaderboardPage() {
     supabase.from('team_fragments').select('team_id'),
   ]);
 
-  const earned = new Map<string, number>();
-  for (const a of attempts || []) earned.set(a.team_id, (earned.get(a.team_id) || 0) + (a.points_awarded || 0));
-  const docked = new Map<string, number>();
-  for (const p of penalties || []) docked.set(p.team_id, (docked.get(p.team_id) || 0) + (p.points_deducted || 0));
-  const frags = new Map<string, number>();
-  for (const f of fragments || []) frags.set(f.team_id, (frags.get(f.team_id) || 0) + 1);
+  const earned: Record<string, number> = {};
+  for (const a of attempts || []) earned[a.team_id] = (earned[a.team_id] || 0) + (a.points_awarded || 0);
+  const docked: Record<string, number> = {};
+  for (const p of penalties || []) docked[p.team_id] = (docked[p.team_id] || 0) + (p.points_deducted || 0);
+  const frags: Record<string, number> = {};
+  for (const f of fragments || []) frags[f.team_id] = (frags[f.team_id] || 0) + 1;
 
   const rows = (teams || [])
     .map((t: any) => ({
       ...t,
-      points: (earned.get(t.id) || 0) - (docked.get(t.id) || 0),
-      fragments: frags.get(t.id) || 0,
+      points: (earned[t.id] || 0) - (docked[t.id] || 0),
+      fragments: frags[t.id] || 0,
     }))
     .sort((a, b) => b.points - a.points || b.fragments - a.fragments);
 

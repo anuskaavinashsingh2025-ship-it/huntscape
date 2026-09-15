@@ -22,48 +22,9 @@ export async function updateSession(request: NextRequest) {
     pathname === '/challenge' ||
     pathname.startsWith('/register-team');
 
-  // If Supabase env vars are not set yet, fallback to cookie-based mock mode authentication
+  // Enforce pure Supabase session checking
   if (!supabaseUrl || !supabaseAnonKey) {
-    const demoCookie = request.cookies.get('huntscape_demo_user');
-    let demoUser = null;
-    if (demoCookie) {
-      try {
-        demoUser = JSON.parse(demoCookie.value);
-      } catch {
-        // ignore
-      }
-    }
-
-    if (!demoUser && (isAdminRoute || isPlayerRoute)) {
-      const url = request.nextUrl.clone();
-      url.pathname = '/login';
-      url.searchParams.set('redirect', pathname);
-      return NextResponse.redirect(url);
-    }
-
-    if (demoUser) {
-      const isAdmin = demoUser.role === 'ADMIN';
-
-      if (isAdminRoute && !isAdmin) {
-        const url = request.nextUrl.clone();
-        url.pathname = '/dashboard';
-        url.searchParams.set('error', 'unauthorized_admin_access');
-        return NextResponse.redirect(url);
-      }
-
-      if (isPlayerRoute && isAdmin) {
-        const url = request.nextUrl.clone();
-        url.pathname = '/admin';
-        return NextResponse.redirect(url);
-      }
-
-      if (isAuthRoute) {
-        const url = request.nextUrl.clone();
-        url.pathname = isAdmin ? '/admin' : '/dashboard';
-        return NextResponse.redirect(url);
-      }
-    }
-
+    console.error('Supabase credentials missing in environment.');
     return supabaseResponse;
   }
 
@@ -102,40 +63,38 @@ export async function updateSession(request: NextRequest) {
   }
 
   if (user) {
-    // Determine admin authorization server-side
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('role')
-      .eq('id', user.id)
-      .single();
+    // Only query database authorization if accessing an admin route
+    if (isAdminRoute) {
+      const [{ data: profile }, { data: adminRecord }] = await Promise.all([
+        supabase.from('profiles').select('role').eq('id', user.id).maybeSingle(),
+        supabase.from('admin_users').select('active').eq('user_id', user.id).maybeSingle(),
+      ]);
 
-    const { data: adminRecord } = await supabase
-      .from('admin_users')
-      .select('active')
-      .eq('user_id', user.id)
-      .single();
+      const isAdmin = profile?.role === 'ADMIN' || (adminRecord && adminRecord.active === true);
 
-    const isAdmin = profile?.role === 'ADMIN' || (adminRecord && adminRecord.active === true);
+      // Reject non-admin accessing /admin
+      if (!isAdmin) {
+        const url = request.nextUrl.clone();
+        url.pathname = '/dashboard';
+        url.searchParams.set('error', 'unauthorized_admin_access');
+        return NextResponse.redirect(url);
+      }
 
-    // Reject non-admin accessing /admin
-    if (isAdminRoute && !isAdmin) {
-      const url = request.nextUrl.clone();
-      url.pathname = '/dashboard';
-      url.searchParams.set('error', 'unauthorized_admin_access');
-      return NextResponse.redirect(url);
-    }
-
-    // Redirect logged in admin away from player routes
-    if (isPlayerRoute && isAdmin) {
-      const url = request.nextUrl.clone();
-      url.pathname = '/admin';
-      return NextResponse.redirect(url);
+      return supabaseResponse;
     }
 
     // Redirect logged in user away from auth pages
     if (isAuthRoute) {
       const url = request.nextUrl.clone();
+      const isAdmin = user.user_metadata?.role === 'ADMIN';
       url.pathname = isAdmin ? '/admin' : '/dashboard';
+      return NextResponse.redirect(url);
+    }
+
+    // Redirect logged in admin away from player routes
+    if (isPlayerRoute && user.user_metadata?.role === 'ADMIN') {
+      const url = request.nextUrl.clone();
+      url.pathname = '/admin';
       return NextResponse.redirect(url);
     }
   }

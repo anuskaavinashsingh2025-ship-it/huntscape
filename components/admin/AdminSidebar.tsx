@@ -42,10 +42,10 @@ export default function AdminSidebar() {
             <Link
               key={item.href}
               href={item.href}
-              className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all ${
+              className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all outline-none focus:outline-none focus:ring-0 select-none ${
                 isActive
                   ? 'bg-gradient-to-r from-purple-600/30 to-purple-600/10 text-purple-300 border border-purple-500/40 shadow-lg shadow-purple-500/10'
-                  : 'text-gray-400 hover:bg-gray-900/60 hover:text-gray-200'
+                  : 'border border-transparent text-gray-400 hover:bg-gray-900/60 hover:text-gray-200'
               }`}
             >
               <Icon className={`h-4 w-4 ${isActive ? 'text-purple-400' : 'text-gray-500'}`} />

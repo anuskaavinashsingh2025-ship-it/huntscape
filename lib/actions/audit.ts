@@ -24,18 +24,19 @@ export async function logAdminAction({
       return { success: false, error: 'Unauthorized: User not logged in' };
     }
 
-    // Verify admin privileges server-side
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('role')
-      .eq('id', user.id)
-      .single();
-
-    const { data: adminRecord } = await supabase
-      .from('admin_users')
-      .select('active')
-      .eq('user_id', user.id)
-      .single();
+    // Verify admin privileges server-side concurrently
+    const [{ data: profile }, { data: adminRecord }] = await Promise.all([
+      supabase
+        .from('profiles')
+        .select('role')
+        .eq('id', user.id)
+        .maybeSingle(),
+      supabase
+        .from('admin_users')
+        .select('active')
+        .eq('user_id', user.id)
+        .maybeSingle(),
+    ]);
 
     const isAdmin = profile?.role === 'ADMIN' || (adminRecord && adminRecord.active === true);
 
