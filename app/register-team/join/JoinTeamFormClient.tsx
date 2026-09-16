@@ -19,7 +19,7 @@ import { getTeamByCodeAction, joinTeamAction } from '@/lib/actions/team';
 interface JoinTeamFormClientProps {
   user: {
     name?: string;
-    registration_number?: string;
+    registration_number?: string | null;
   };
   prefilledCode?: string;
   initialTeamDetails?: any;

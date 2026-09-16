@@ -6,9 +6,11 @@ import {
 import AdminCheckpointsControlClient from './AdminCheckpointsControlClient';
 
 export default async function AdminCheckpointsPage() {
-  const checkpointsRes = await getAdminCheckpointsAction();
-  const challengesRes = await getChallengesAction();
-  const teamsRes = await getTeamsAction();
+  const [checkpointsRes, challengesRes, teamsRes] = await Promise.all([
+    getAdminCheckpointsAction(),
+    getChallengesAction(),
+    getTeamsAction()
+  ]);
 
   const checkpoints = checkpointsRes.success ? (checkpointsRes.checkpoints || []) : [];
   const challenges = challengesRes.success ? (challengesRes.challenges || []) : [];

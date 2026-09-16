@@ -1,6 +1,7 @@
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { redirect } from 'next/navigation';
 import { validateRegistrationNumber } from '@/lib/validation';
 
@@ -79,9 +80,23 @@ export async function signUpUser(
     return { error: error.message };
   }
 
+  if (data.user) {
+    try {
+      const admin = createAdminClient();
+      await admin.from('profiles').upsert({
+        id: data.user.id,
+        name,
+        registration_number,
+        role,
+        updated_at: new Date().toISOString()
+      });
+    } catch (e) {
+      console.warn('Could not auto-provision profile on signup:', e);
+    }
+  }
+
   // The database trigger `on_auth_user_created` (running as SECURITY DEFINER)
-  // automatically inserts into `public.profiles` and handles allowlist checks
-  // for `admin_users` without violating RLS.
+  // also attempts to insert into `public.profiles` if configured.
 
   redirect(role === 'ADMIN' ? '/admin' : '/dashboard');
 }

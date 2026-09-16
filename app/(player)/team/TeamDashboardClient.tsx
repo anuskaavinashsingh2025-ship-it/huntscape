@@ -158,7 +158,7 @@ export default function TeamDashboardClient({ initialData }: TeamDashboardClient
       
       {/* LEFT COLUMN: TEAMMATES ROSTER */}
       <div className="lg:col-span-2 space-y-6">
-        <div className="glass-panel rounded-2xl p-6 border border-cyan-500/10 space-y-6">
+        <div className="glass-panel rounded-2xl p-6 border border-cyan-500/20 shadow-xl shadow-cyan-950/10 space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-gray-800/80 pb-4 gap-4">
             <div>
               <span className="text-[10px] text-cyan font-bold uppercase tracking-widest block">Squad Integration</span>
@@ -252,7 +252,7 @@ export default function TeamDashboardClient({ initialData }: TeamDashboardClient
       <div className="space-y-6">
         
         {/* Code Sharing Panel */}
-        <div className="glass-panel rounded-2xl p-6 border border-cyan-500/10 space-y-6">
+        <div className="glass-panel rounded-2xl p-6 border border-cyan-500/20 shadow-xl shadow-cyan-950/10 space-y-6">
           <div className="space-y-1 border-b border-gray-800/80 pb-3">
             <h3 className="text-sm font-bold text-white uppercase tracking-wider">Squad Access Code</h3>
             <p className="text-gray-400 text-[11px]">Enlist your crew using these parameters.</p>

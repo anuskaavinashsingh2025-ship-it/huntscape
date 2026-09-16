@@ -4,6 +4,8 @@ import { signInWithEmail } from '@/lib/actions/auth';
 import { AlertCircle, Compass } from 'lucide-react';
 import { createClient } from '@/lib/supabase/server';
 
+import { getOrCreateUserProfile } from '@/lib/supabase/profile';
+
 export default async function LoginPage({
   searchParams,
 }: {
@@ -15,12 +17,7 @@ export default async function LoginPage({
   let currentUser = null;
 
   if (authData.user) {
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', authData.user.id)
-      .maybeSingle();
-    currentUser = profile || { email: authData.user.email, role: 'PLAYER' };
+    currentUser = await getOrCreateUserProfile(authData.user);
   }
 
   return (

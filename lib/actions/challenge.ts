@@ -1,6 +1,8 @@
 'use server';
 
+import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
+import { revalidatePath } from 'next/cache';
 
 // Helper: Resolve team ID for the current user
 async function getTeamId(supabase: any, user: any) {
@@ -10,7 +12,29 @@ async function getTeamId(supabase: any, user: any) {
     .eq('user_id', user.id)
     .maybeSingle();
 
+
   return membership?.team_id || null;
+}
+
+// Sanitizes internal admin titles (e.g., "ASCII #02", "Polybius #05", "Base64 #12", "Morse #04")
+// into mysterious player-facing cipher titles so operatives must deduce the cipher technique themselves.
+function sanitizePlayerChallengeTitle(rawTitle?: string | null, stageNum?: number | null): string {
+  if (!rawTitle) return stageNum ? `Cipher Transmission #0${stageNum}` : 'Cipher Transmission';
+
+  // 1. Any internal categorized titles like "GEO #10", "ASCII #02", "Base64 #12", "Polybius #05", "Morse #04", "Pictogram #03"
+  const numberedMatch = rawTitle.match(/#\s*(\d+)/);
+  if (numberedMatch) {
+    const num = numberedMatch[1];
+    return `Cipher Transmission #${num.padStart(2, '0')}`;
+  }
+
+  // 2. Any explicit category keywords without numbers
+  const cipherPatterns = /\b(geo|geoguessr|ascii|base64|polybius|morse|pictogram|caesar|rot13|vigenere|substitution|hash|stego|crypto)\b/i;
+  if (cipherPatterns.test(rawTitle)) {
+    return stageNum ? `Cipher Transmission #0${stageNum}` : 'Cipher Transmission';
+  }
+
+  return rawTitle;
 }
 
 // 1. GET CHALLENGE DETAILS (random-dispenser model)
@@ -39,7 +63,7 @@ export async function getChallengeDetailsAction() {
       .select(`id, status, assigned_at, checkpoint_id, challenge_id,
                challenges ( id, title, description, image_url, points )`)
       .eq('team_id', teamId),
-    supabase.from('active_checkpoints').select('id, label, display_order'),
+    supabase.from('map_checkpoints').select('id, label, display_order'),
     supabase.from('fragments').select('sequence, content'),
     supabase.from('challenge_attempts').select('id, points_awarded, challenge_id').eq('team_id', teamId),
   ]);
@@ -91,7 +115,13 @@ export async function getChallengeDetailsAction() {
       checkpoint_label: labelByCp[a.checkpoint_id] ?? null,
       sequence: seq,
       clockStart: clockByCp[a.checkpoint_id] ?? a.assigned_at,
-      challenges: a.challenges,
+      challenges: (() => {
+        const chObj: any = Array.isArray(a.challenges) ? a.challenges[0] : a.challenges;
+        return chObj ? {
+          ...chObj,
+          title: sanitizePlayerChallengeTitle(chObj.title, seq),
+        } : null;
+      })(),
       attemptsUsed: attempts.length,
       pointsAwarded,
       fragment: done && seq != null && fragBySeq[seq]
@@ -108,7 +138,7 @@ export async function getChallengeDetailsAction() {
   };
 }
 
-// 2. SUBMIT CHALLENGE ANSWER
+// 2. SUBMIT CHALLENGE ANSWER (Enforces max 2 attempts per challenge, auto-fails on 2nd wrong attempt)
 export async function submitChallengeAnswerAction(challengeId: string, answer: string) {
   if (!challengeId || !answer || answer.trim().length === 0) {
     return { success: false, error: 'Answer submission is blank.' };
@@ -119,7 +149,30 @@ export async function submitChallengeAnswerAction(challengeId: string, answer: s
   const { data: authData } = await supabase.auth.getUser();
   if (!authData.user) return { success: false, error: 'Unauthorized' };
 
-  // Use the SECURITY DEFINER RPC for secure, atomic challenge submission
+  const teamId = await getTeamId(supabase, authData.user);
+  if (!teamId) return { success: false, error: 'User is not on a team.' };
+
+  const adminClient = createAdminClient();
+
+  // 1. Guard against submissions if 2 attempts already exhausted for this challenge
+  const { count: priorAttempts } = await adminClient
+    .from('challenge_attempts')
+    .select('*', { count: 'exact', head: true })
+    .eq('team_id', teamId)
+    .eq('challenge_id', challengeId);
+
+  if ((priorAttempts || 0) >= 2) {
+    return {
+      success: false,
+      error: 'Maximum attempts (2) already exhausted for this challenge.',
+      autoFailed: true,
+      attemptsUsed: 2,
+      maxAttempts: 2,
+      attemptsRemaining: 0
+    };
+  }
+
+  // 2. Execute challenge submission
   const { data: result, error: rpcError } = await supabase.rpc('submit_challenge_answer', {
     p_challenge_id: challengeId,
     p_submitted_answer: cleanAnswer
@@ -134,15 +187,113 @@ export async function submitChallengeAnswerAction(challengeId: string, answer: s
   }
 
   const isCorrect = result.is_correct;
-  const newStatus = result.new_status;
+  const currentAttempts = (priorAttempts || 0) + 1;
 
+  const revalidateAll = () => {
+    revalidatePath('/dashboard');
+    revalidatePath('/progress');
+    revalidatePath('/challenge');
+    revalidatePath('/map');
+    revalidatePath('/leaderboard');
+    revalidatePath('/admin/teams');
+    revalidatePath('/admin/verify');
+    revalidatePath('/admin/leaderboard');
+    revalidatePath('/', 'layout');
+  };
+
+  // Case A: Correct answer solved!
   if (isCorrect) {
-    return { success: true, message: 'Challenge successfully solved! Data fragment decrypted.' };
-  } else if (newStatus === 'FAILED') {
-    return { success: false, error: 'Challenge unavailable. Awaiting next assignment.' };
-  } else {
-    return { success: false, error: 'Incorrect answer. 1 attempt remaining.' };
+    revalidateAll();
+    return {
+      success: true,
+      message: 'Challenge successfully solved! Data fragment decrypted.',
+      attemptsUsed: currentAttempts,
+      maxAttempts: 2
+    };
   }
+
+  // Case B: 1st incorrect attempt (1 attempt remaining)
+  if (currentAttempts < 2) {
+    return {
+      success: false,
+      error: 'Incorrect answer. 1 attempt remaining!',
+      attemptsUsed: 1,
+      maxAttempts: 2,
+      attemptsRemaining: 1
+    };
+  }
+
+  // Case C: 2nd incorrect attempt (Max 2 attempts exhausted) → Auto-fail checkpoint, assign penalty, grant fragment & advance route
+  const { data: asgn } = await adminClient
+    .from('challenge_assignments')
+    .select('id, checkpoint_id, status')
+    .eq('team_id', teamId)
+    .eq('challenge_id', challengeId)
+    .order('assigned_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  let penaltyPts = 50;
+  if (asgn && asgn.status !== 'FAILED') {
+    // Mark status as FAILED
+    await adminClient
+      .from('challenge_assignments')
+      .update({ status: 'FAILED' })
+      .eq('id', asgn.id);
+
+    // Grant fragment for this sequence so the team can progress
+    const { data: cp } = await adminClient
+      .from('map_checkpoints')
+      .select('display_order')
+      .eq('id', asgn.checkpoint_id)
+      .maybeSingle();
+
+    if (cp?.display_order) {
+      await adminClient
+        .from('team_fragments')
+        .upsert(
+          { team_id: teamId, fragment_key: String(cp.display_order) },
+          { onConflict: 'team_id, fragment_key' }
+        );
+    }
+
+    // Resolve penalty from event_config (default 50 pts)
+    const { data: teamRow } = await adminClient
+      .from('teams')
+      .select('event_id')
+      .eq('id', teamId)
+      .maybeSingle();
+
+    if (teamRow?.event_id) {
+      const { data: ec } = await adminClient
+        .from('event_config')
+        .select('fail_penalty')
+        .eq('event_id', teamRow.event_id)
+        .maybeSingle();
+      if (ec?.fail_penalty != null) penaltyPts = ec.fail_penalty;
+    }
+
+    // Insert penalty deduction
+    await adminClient.from('penalties').insert({
+      team_id: teamId,
+      reason: 'Challenge failed (2 attempts exhausted)',
+      points_deducted: penaltyPts,
+    });
+
+    // Advance route to next checkpoint
+    await adminClient.rpc('advance_team_route', { p_team_id: teamId });
+  }
+
+  revalidateAll();
+
+  return {
+    success: false,
+    error: `2 attempts exhausted. Challenge failed (-${penaltyPts} pts penalty). Signal key granted & rerouted to next waypoint.`,
+    autoFailed: true,
+    attemptsUsed: 2,
+    maxAttempts: 2,
+    attemptsRemaining: 0
+  };
 }
 
 // 3. GET PROGRESS DETAILS (Pulls timelines, overall statistics, and fragment sequence states)
@@ -154,15 +305,20 @@ export async function getProgressDetailsAction() {
   const teamId = await getTeamId(supabase, authData.user);
   if (!teamId) return { success: true, hasTeam: false };
 
-  // Concurrently fetch event details, verifications, assignments, penalties, checkpoints, fragments, and attempts
+  // Seed initial route if needed
+  await supabase.rpc('seed_team_route', { p_team_id: teamId });
+
+  // Concurrently fetch event details, team row, verifications, assignments, penalties, checkpoints, fragments, attempts, and team_fragments
   const [
     { data: activeEvent },
+    { data: teamRow },
     { data: verifs },
     { data: assignments },
     { data: penaltiesData },
     { data: checkpoints },
     { data: dbFragments },
     { data: attemptsData },
+    { data: teamFragmentsData },
   ] = await Promise.all([
     supabase
       .from('events')
@@ -170,12 +326,17 @@ export async function getProgressDetailsAction() {
       .limit(1)
       .maybeSingle(),
     supabase
+      .from('teams')
+      .select('current_checkpoint_id')
+      .eq('id', teamId)
+      .maybeSingle(),
+    supabase
       .from('team_checkpoint_verifications')
       .select('checkpoint_id, verified_at')
       .eq('team_id', teamId),
     supabase
       .from('challenge_assignments')
-      .select('challenge_id, status, assigned_at, updated_at')
+      .select('checkpoint_id, challenge_id, status, assigned_at')
       .eq('team_id', teamId),
     supabase
       .from('penalties')
@@ -193,7 +354,14 @@ export async function getProgressDetailsAction() {
       .from('challenge_attempts')
       .select('points_awarded')
       .eq('team_id', teamId),
+    supabase
+      .from('team_fragments')
+      .select('fragment_key')
+      .eq('team_id', teamId),
   ]);
+
+  const currentCheckpointId = teamRow?.current_checkpoint_id || null;
+  const currentTargetCheckpoint = (checkpoints || []).find((c: any) => c.id === currentCheckpointId) || null;
 
   const totalEarnedPoints = (attemptsData || []).reduce((sum: number, a: any) => sum + (a.points_awarded || 0), 0);
 
@@ -202,32 +370,25 @@ export async function getProgressDetailsAction() {
     verifMap[v.checkpoint_id] = v.verified_at;
   }
 
-  const assignmentMap: Record<string, any> = {};
-  for (const a of assignments || []) {
-    assignmentMap[a.challenge_id] = a;
-  }
-
   const completedChallengeIds = (assignments || [])
     .filter(a => a.status === 'SOLVED')
     .map(a => a.challenge_id);
   const penaltyPoints = (penaltiesData || []).reduce((acc, p) => acc + p.points_deducted, 0);
 
-  // Resolve the team's ACTIVE checkpoint by their actual assignment status,
-  // not by walking checkpoint display order — a team can be verified out of
-  // order (e.g. checkpoints 1,2,5 solved/active while 3,4 are still locked),
-  // and picking "first checkpoint not in completedChallengeIds" mis-targets
-  // checkpoint 3 in that case instead of the real active one (checkpoint 5).
-  const activeAssignment = (assignments || []).find(a => a.status !== 'SOLVED');
-  const activeCp = activeAssignment
-    ? (checkpoints || []).find(cp => cp.challenge_id === activeAssignment.challenge_id) || null
-    : (checkpoints && checkpoints.length > 0 ? checkpoints[checkpoints.length - 1] : null);
+  // Active stage resolution:
+  // If there's an ongoing challenge (UNLOCKED / IN_PROGRESS), that checkpoint is active.
+  // Otherwise, the active stage is the team's current target checkpoint!
+  const ongoingAssignment = (assignments || []).find(a => a.status !== 'SOLVED' && a.status !== 'FAILED');
+  const activeCp = ongoingAssignment
+    ? (checkpoints || []).find(cp => cp.id === ongoingAssignment.checkpoint_id) || null
+    : (currentTargetCheckpoint || (checkpoints && checkpoints.length > 0 ? checkpoints[checkpoints.length - 1] : null));
 
   let timeline: any[] = [];
   if (activeCp) {
     const isCpVerified = !!verifMap[activeCp.id];
     const cpVerifiedAt = verifMap[activeCp.id];
 
-    const asgnRow = activeCp.challenge_id ? assignmentMap[activeCp.challenge_id] : null;
+    const asgnRow = (assignments || []).find(a => a.checkpoint_id === activeCp.id && a.status !== 'SKIPPED');
     const isCpUnlocked = !!asgnRow;
     const isCpCompleted = asgnRow?.status === 'SOLVED';
 
@@ -235,7 +396,7 @@ export async function getProgressDetailsAction() {
       {
         name: '01',
         label: 'CHECKPOINT DISCOVERED',
-        description: 'Anomaly located on campus map.',
+        description: `Located on campus map: ${activeCp.label}`,
         status: 'COMPLETED',
         timestamp: activeEvent ? activeEvent.end_time : new Date().toISOString(),
         iconName: 'map-pin'
@@ -243,7 +404,7 @@ export async function getProgressDetailsAction() {
       {
         name: '02',
         label: 'PHYSICAL VERIFICATION',
-        description: 'Verified by event volunteer.',
+        description: isCpVerified ? 'Verified by event volunteer.' : `Stationed at ${activeCp.label}.`,
         status: isCpVerified ? 'COMPLETED' : 'PENDING',
         timestamp: cpVerifiedAt || null,
         iconName: 'shield'
@@ -251,7 +412,7 @@ export async function getProgressDetailsAction() {
       {
         name: '03',
         label: 'CHALLENGE UNLOCKED',
-        description: 'Challenge is now available.',
+        description: isCpUnlocked ? 'Mystery cipher active on terminal.' : (isCpVerified ? 'Awaiting challenge dispatch.' : 'Locked until arrival verified.'),
         status: isCpUnlocked ? 'COMPLETED' : (isCpVerified ? 'PENDING' : 'LOCKED'),
         timestamp: asgnRow?.assigned_at || null,
         iconName: 'unlock'
@@ -259,23 +420,23 @@ export async function getProgressDetailsAction() {
       {
         name: '04',
         label: 'CHALLENGE SOLVED',
-        description: 'Correct answer submitted.',
+        description: isCpCompleted ? 'Correct cipher submitted.' : 'Decrypt puzzle and submit flag.',
         status: isCpCompleted ? 'COMPLETED' : (isCpUnlocked ? 'PENDING' : 'LOCKED'),
-        timestamp: isCpCompleted ? asgnRow?.updated_at : null,
+        timestamp: isCpCompleted ? (asgnRow?.assigned_at || null) : null,
         iconName: 'brain'
       },
       {
         name: '05',
         label: 'FRAGMENT REVEALED',
-        description: 'A piece of the final link is now revealed.',
+        description: isCpCompleted ? 'Signal key unlocked.' : 'Reveals signal key on solve.',
         status: isCpCompleted ? 'COMPLETED' : 'LOCKED',
-        timestamp: isCpCompleted ? asgnRow?.updated_at : null,
+        timestamp: isCpCompleted ? (asgnRow?.assigned_at || null) : null,
         iconName: 'gem'
       },
       {
         name: '06',
         label: 'NEXT CHECKPOINT',
-        description: 'Locate the next anomaly.',
+        description: isCpCompleted ? 'Rerouted to next anomaly.' : 'Disperses to next waypoint.',
         status: isCpCompleted ? 'COMPLETED' : 'PENDING',
         timestamp: null,
         iconName: 'lock'
@@ -283,16 +444,18 @@ export async function getProgressDetailsAction() {
     ];
   }
 
+  // Check revealed fragments against team_fragments (keyed by fragment sequence)
+  const teamFragmentKeys = new Set((teamFragmentsData || []).map((tf: any) => String(tf.fragment_key)));
+  const defaultFallbacks = ['https://', 'www.', 'redacted/', '????', '????', '????'];
+
   const fragments = Array.from({ length: 6 }).map((_, index) => {
     const sequenceNum = index + 1;
     const frag = (dbFragments || []).find(f => f.sequence === sequenceNum);
-    const teamSolvedThisChallenge = frag ? assignmentMap[frag.challenge_id]?.status === 'SOLVED' : false;
-    const revealed = !!frag && teamSolvedThisChallenge;
+    const revealed = teamFragmentKeys.has(String(sequenceNum));
 
-    const defaultFallbacks = ['https://', 'www.', 'redacted/', '????', '????', '????'];
     return {
       sequence: sequenceNum,
-      content: revealed ? frag!.content : defaultFallbacks[index],
+      content: revealed ? (frag?.content || defaultFallbacks[index]) : defaultFallbacks[index],
       revealed
     };
   });
@@ -307,14 +470,20 @@ export async function getProgressDetailsAction() {
     stats: {
       checkpointsVerified: Object.keys(verifMap).length,
       challengesCompleted,
-      fragmentsRevealed: fragments.filter(f => f.revealed).length,
+      fragmentsRevealed: teamFragmentKeys.size,
       penaltyPoints,
       totalPoints: Math.max(0, totalEarnedPoints - penaltyPoints),
+      points: Math.max(0, totalEarnedPoints - penaltyPoints),
       hintsUsed: 0,
       currentStage: Math.min(6, challengesCompleted + 1)
     },
     timeline,
-    fragments
+    fragments,
+    currentTargetCheckpoint: currentTargetCheckpoint ? {
+      id: currentTargetCheckpoint.id,
+      label: currentTargetCheckpoint.label,
+      display_order: currentTargetCheckpoint.display_order
+    } : null
   };
 }
 

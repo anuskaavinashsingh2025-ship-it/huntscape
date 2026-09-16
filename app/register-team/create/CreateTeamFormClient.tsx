@@ -21,7 +21,7 @@ import { createTeamAction } from '@/lib/actions/team';
 interface CreateTeamFormClientProps {
   user: {
     name?: string;
-    registration_number?: string;
+    registration_number?: string | null;
   };
 }
 

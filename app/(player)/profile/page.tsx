@@ -34,7 +34,7 @@ export default async function ProfilePage() {
         <p className="text-xs text-gray-400 font-mono">Verified tactical credentials and authentication telemetry</p>
       </div>
 
-      <div className="glass-panel rounded-2xl p-6 sm:p-8 border border-gray-800 space-y-6">
+      <div className="glass-panel rounded-2xl p-6 sm:p-8 border border-cyan-500/20 shadow-xl shadow-cyan-950/10 space-y-6">
         {/* Profile Identity Header */}
         <div className="flex flex-col sm:flex-row sm:items-center gap-5 border-b border-gray-800/80 pb-6">
           <div className="h-16 w-16 rounded-2xl bg-gradient-to-br from-cyan-400 to-blue-600 flex items-center justify-center text-gray-950 font-black text-2xl shadow-lg shadow-cyan-500/20 shrink-0">

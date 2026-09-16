@@ -1,8 +1,8 @@
 import Navbar from '@/components/Navbar';
 import CreateTeamFormClient from './CreateTeamFormClient';
-import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
+import { getOrCreateUserProfile } from '@/lib/supabase/profile';
 
 export default async function CreateTeamPage() {
   const supabase = await createClient();
@@ -12,13 +12,7 @@ export default async function CreateTeamPage() {
     redirect('/login?redirect=/register-team/create');
   }
 
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('*')
-    .eq('id', authData.user.id)
-    .single();
-
-  const user = profile || { email: authData.user.email, role: 'PLAYER' };
+  const user = await getOrCreateUserProfile(authData.user);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#050811] text-gray-100 selection:bg-cyan-500 selection:text-black">

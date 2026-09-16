@@ -1,12 +1,10 @@
 'use client';
 
 import { useEffect } from 'react';
-import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
 import L from 'leaflet';
+import { Compass, Target } from 'lucide-react';
 import 'leaflet/dist/leaflet.css';
-
-// Fix default Leaflet icon paths (fallback in case custom icons fail)
-useEffect; // avoid unused warning, we will run side effect inside useEffect
 
 interface Checkpoint {
   id: string;
@@ -15,19 +13,59 @@ interface Checkpoint {
   longitude: number;
   distortion_description?: string;
   verified?: boolean;
+  isCurrentTarget?: boolean;
 }
+
 interface CampusMapProps {
   checkpoints: Checkpoint[];
 }
 
+// Inner control component using Leaflet's useMap hook
+function MapHUDControls({ center, targetCoords }: { center: [number, number]; targetCoords?: [number, number] | null }) {
+  const map = useMap();
+
+  return (
+    <div className="absolute top-3 right-3 z-[400] flex flex-col gap-1.5 pointer-events-auto">
+      <button
+        type="button"
+        title="Recenter on VIT Campus"
+        onClick={() => map.flyTo(center, 16, { duration: 0.6 })}
+        className="glass-panel px-2.5 py-1.5 rounded-xl border border-cyan-500/30 bg-slate-950/80 hover:bg-cyan-950/40 text-[10px] font-bold text-cyan-300 hover:text-cyan-200 transition-all flex items-center gap-1.5 shadow-lg shadow-cyan-950/40 cursor-pointer backdrop-blur-md"
+      >
+        <Compass className="h-3.5 w-3.5 text-cyan-400" />
+        <span>Recenter</span>
+      </button>
+
+      {targetCoords && (
+        <button
+          type="button"
+          title="Focus Assigned Target"
+          onClick={() => map.flyTo(targetCoords, 17, { duration: 0.6 })}
+          className="glass-panel px-2.5 py-1.5 rounded-xl border border-amber-500/40 bg-slate-950/80 hover:bg-amber-950/40 text-[10px] font-bold text-amber-300 hover:text-amber-200 transition-all flex items-center gap-1.5 shadow-lg shadow-amber-950/40 animate-pulse cursor-pointer backdrop-blur-md"
+        >
+          <Target className="h-3.5 w-3.5 text-amber-400" />
+          <span>Focus Target</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
 export default function CampusMap({ checkpoints }: CampusMapProps) {
-  // Center on VIT Vellore campus coordinates
-  const vitVelloreCenter: [number, number] = [12.9692, 79.1559];
-  // ponytail: rough box around campus — tune [SW, NE] if it clips a checkpoint or lets you wander off VIT
+  // Center on VIT Vellore campus (centered between Anna Aud and MG Block)
+  const vitVelloreCenter: [number, number] = [12.9710, 79.1618];
+  
+  // Generous boundary encompassing VIT Vellore campus with comfortable panning buffer
+  // [Southwest [latMin, lonMin], Northeast [latMax, lonMax]]
   const campusBounds: [[number, number], [number, number]] = [
-    [12.9655, 79.1520], // SW
-    [12.9730, 79.1600], // NE
+    [12.9580, 79.1480], // SW
+    [12.9820, 79.1780], // NE
   ];
+
+  const activeTargetCheckpoint = checkpoints.find(c => c.isCurrentTarget && !c.verified);
+  const targetCoords: [number, number] | null = activeTargetCheckpoint
+    ? [activeTargetCheckpoint.latitude, activeTargetCheckpoint.longitude]
+    : null;
 
   useEffect(() => {
     // Standard Leaflet image fix (runs only on client side)
@@ -40,18 +78,46 @@ export default function CampusMap({ checkpoints }: CampusMapProps) {
   }, []);
 
   // Glowing Cyberpunk custom icons using Leaflet divIcon
-  const getMarkerIcon = (verified: boolean) => {
-    const colorHex = verified ? '#10b981' : '#00f0ff'; // Emerald vs Cyan
-    const glowClass = verified ? 'bg-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.8)]' : 'bg-cyan-400 shadow-[0_0_12px_rgba(0,240,255,0.8)] animate-pulse';
-    const borderClass = verified ? 'border-emerald-300' : 'border-cyan-300';
-    const pingClass = verified ? 'hidden' : 'absolute h-6 w-6 rounded-full bg-cyan-400/40 animate-ping';
+  const getMarkerIcon = (verified: boolean, isCurrentTarget: boolean) => {
+    if (verified) {
+      return L.divIcon({
+        className: 'custom-cyber-marker',
+        html: `
+          <div class="relative flex items-center justify-center h-8 w-8">
+            <div class="relative h-4.5 w-4.5 rounded-full border-2 border-emerald-300 bg-emerald-500 shadow-[0_0_14px_rgba(16,185,129,0.9)]"></div>
+          </div>
+        `,
+        iconSize: [32, 32],
+        iconAnchor: [16, 16],
+        popupAnchor: [0, -10]
+      });
+    }
 
+    if (isCurrentTarget) {
+      // High-visibility target beacon with animated radar ping
+      return L.divIcon({
+        className: 'custom-cyber-marker',
+        html: `
+          <div class="relative flex items-center justify-center h-10 w-10">
+            <div class="absolute h-9 w-9 rounded-full bg-amber-400/30 animate-ping"></div>
+            <div class="absolute h-6 w-6 rounded-full bg-amber-400/40 animate-pulse"></div>
+            <div class="relative h-5 w-5 rounded-full border-2 border-amber-200 bg-amber-400 shadow-[0_0_20px_rgba(245,158,11,1)] flex items-center justify-center">
+              <div class="h-1.5 w-1.5 rounded-full bg-slate-950"></div>
+            </div>
+          </div>
+        `,
+        iconSize: [40, 40],
+        iconAnchor: [20, 20],
+        popupAnchor: [0, -12]
+      });
+    }
+
+    // Default / Other milestone
     return L.divIcon({
       className: 'custom-cyber-marker',
       html: `
-        <div class="relative flex items-center justify-center h-8 w-8">
-          <div class="${pingClass}"></div>
-          <div class="relative h-4.5 w-4.5 rounded-full border-2 ${borderClass} ${glowClass}"></div>
+        <div class="relative flex items-center justify-center h-8 w-8 opacity-65">
+          <div class="relative h-4 w-4 rounded-full border border-cyan-500/40 bg-slate-900 shadow-[0_0_8px_rgba(0,240,255,0.25)]"></div>
         </div>
       `,
       iconSize: [32, 32],
@@ -66,14 +132,17 @@ export default function CampusMap({ checkpoints }: CampusMapProps) {
       <div className="absolute inset-0 bg-gradient-to-b from-cyan-500/5 via-transparent to-cyan-500/5 pointer-events-none z-10" />
 
       <MapContainer
-        center={vitVelloreCenter}
+        center={targetCoords || vitVelloreCenter}
         zoom={16}
-        minZoom={15}
+        minZoom={14}
+        maxZoom={18}
         maxBounds={campusBounds}
-        maxBoundsViscosity={1.0}
+        maxBoundsViscosity={0.3}
         scrollWheelZoom={true}
         className="h-full w-full"
       >
+        <MapHUDControls center={vitVelloreCenter} targetCoords={targetCoords} />
+
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors'
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -84,22 +153,30 @@ export default function CampusMap({ checkpoints }: CampusMapProps) {
           <Marker
             key={checkpoint.id}
             position={[checkpoint.latitude, checkpoint.longitude]}
-            icon={getMarkerIcon(!!checkpoint.verified)}
+            icon={getMarkerIcon(!!checkpoint.verified, !!checkpoint.isCurrentTarget)}
           >
             <Popup className="cyber-leaflet-popup">
-              <div className="space-y-1.5 p-1 font-sans text-xs bg-slate-950 text-gray-200 min-w-[160px]">
+              <div className="space-y-1.5 p-1 font-sans text-xs bg-slate-950 text-gray-200 min-w-[170px]">
                 <div className="flex items-center justify-between border-b border-gray-800 pb-1">
                   <span className="font-bold text-white uppercase tracking-wide">
                     {checkpoint.label}
                   </span>
                   <span className={`px-1.5 py-0.5 rounded text-[8px] font-black uppercase ${
                     checkpoint.verified 
-                      ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' 
-                      : 'bg-cyan-500/10 text-cyan border border-cyan-500/20'
+                      ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30' 
+                      : checkpoint.isCurrentTarget
+                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 animate-pulse'
+                      : 'bg-gray-900 text-gray-400 border border-gray-800'
                   }`}>
-                    {checkpoint.verified ? 'Verified' : 'Investigate'}
+                    {checkpoint.verified ? 'Verified' : checkpoint.isCurrentTarget ? 'Active Target' : 'Investigate'}
                   </span>
                 </div>
+
+                {checkpoint.isCurrentTarget && !checkpoint.verified && (
+                  <div className="p-1 rounded bg-amber-500/10 border border-amber-500/30 text-[9px] text-amber-300 font-bold flex items-center gap-1">
+                    <span>🎯</span> ACTIVE WAYPOINT: Proceed here!
+                  </div>
+                )}
                 
                 {checkpoint.distortion_description && (
                   <p className="text-[10px] text-gray-400 leading-relaxed italic">

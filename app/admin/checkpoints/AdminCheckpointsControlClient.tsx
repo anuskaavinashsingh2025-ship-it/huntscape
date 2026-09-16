@@ -46,6 +46,7 @@ interface Team {
   team_name: string;
   team_code: string;
   status: string;
+  current_checkpoint_id?: string | null;
 }
 
 interface AdminCheckpointsControlClientProps {
@@ -496,61 +497,116 @@ export default function AdminCheckpointsControlClient({
             </div>
           )}
 
-          <div className="space-y-3">
-            <div>
-              <label className="block text-[10px] font-bold uppercase tracking-widest text-purple-400 mb-1.5">
-                Target Team
-              </label>
-              <select
-                required
-                value={selectedTeamId}
-                onChange={(e) => setSelectedTeamId(e.target.value)}
-                className="w-full rounded-xl border border-gray-800 bg-gray-900 px-3 py-2.5 text-xs text-white focus:border-purple-500 focus:outline-none"
-              >
-                <option value="">-- Select Active Squad --</option>
-                {teams.map(t => (
-                  <option key={t.id} value={t.id}>
-                    {t.team_name} [{t.team_code}]
-                  </option>
-                ))}
-              </select>
-            </div>
+          {(() => {
+            const selectedTeam = teams.find(t => t.id === selectedTeamId);
+            const assignedCp = checkpoints.find(c => c.id === selectedTeam?.current_checkpoint_id);
+            const isMismatch = !!(selectedCheckpointId && selectedTeam?.current_checkpoint_id && selectedCheckpointId !== selectedTeam.current_checkpoint_id);
 
-            <div>
-              <label className="block text-[10px] font-bold uppercase tracking-widest text-purple-400 mb-1.5">
-                Checkpoint / Marker
-              </label>
-              <select
-                required
-                value={selectedCheckpointId}
-                onChange={(e) => setSelectedCheckpointId(e.target.value)}
-                className="w-full rounded-xl border border-gray-800 bg-gray-900 px-3 py-2.5 text-xs text-white focus:border-purple-500 focus:outline-none"
-              >
-                <option value="">-- Select Verified Marker --</option>
-                {checkpoints.filter(c => c.active).map(c => (
-                  <option key={c.id} value={c.id}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+            return (
+              <>
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-widest text-purple-400 mb-1.5">
+                      Target Team
+                    </label>
+                    <select
+                      required
+                      value={selectedTeamId}
+                      onChange={(e) => {
+                        const newTeamId = e.target.value;
+                        setSelectedTeamId(newTeamId);
+                        const t = teams.find(team => team.id === newTeamId);
+                        if (t?.current_checkpoint_id) {
+                          setSelectedCheckpointId(t.current_checkpoint_id);
+                        } else {
+                          setSelectedCheckpointId('');
+                        }
+                        setVerifError(null);
+                        setVerifSuccess(null);
+                      }}
+                      className="w-full rounded-xl border border-gray-800 bg-gray-900 px-3 py-2.5 text-xs text-white focus:border-purple-500 focus:outline-none"
+                    >
+                      <option value="">-- Select Active Squad --</option>
+                      {teams.map(t => (
+                        <option key={t.id} value={t.id}>
+                          {t.team_name} [{t.team_code}]
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-          <button
-            type="submit"
-            disabled={isVerifying || !selectedTeamId || !selectedCheckpointId}
-            className="w-full rounded-xl bg-purple-600 py-3.5 text-xs font-bold text-white shadow-lg hover:bg-purple-500 disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer"
-          >
-            {isVerifying ? (
-              <>
-                <Loader className="h-4 w-4 animate-spin" /> Verifying...
+                  {/* Assigned Target Waypoint Notice */}
+                  {selectedTeam && assignedCp && (
+                    <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-300 flex items-center justify-between">
+                      <span className="flex items-center gap-1.5 font-medium">
+                        <MapPin className="h-3.5 w-3.5 text-amber-400" />
+                        <span>Assigned Target: <strong>{assignedCp.label}</strong></span>
+                      </span>
+                      <span className="px-2 py-0.5 rounded text-[8px] font-black uppercase bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                        Target Waypoint
+                      </span>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-widest text-purple-400 mb-1.5">
+                      Checkpoint / Marker
+                    </label>
+                    <select
+                      required
+                      value={selectedCheckpointId}
+                      onChange={(e) => {
+                        setSelectedCheckpointId(e.target.value);
+                        setVerifError(null);
+                        setVerifSuccess(null);
+                      }}
+                      className={`w-full rounded-xl border px-3 py-2.5 text-xs text-white focus:outline-none ${
+                        isMismatch 
+                          ? 'border-red-500 bg-red-950/20 text-red-200' 
+                          : 'border-gray-800 bg-gray-900 focus:border-purple-500'
+                      }`}
+                    >
+                      <option value="">-- Select Verified Marker --</option>
+                      {checkpoints.filter(c => c.active).map(c => {
+                        const isAssigned = c.id === selectedTeam?.current_checkpoint_id;
+                        return (
+                          <option key={c.id} value={c.id}>
+                            {c.label} {isAssigned ? '★ [CURRENT ASSIGNED TARGET]' : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+
+                  {/* Mismatch error banner */}
+                  {isMismatch && (
+                    <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-400 flex items-start gap-2">
+                      <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                      <span>
+                        <strong>Target Waypoint Mismatch:</strong> Squad is assigned to <strong>{assignedCp?.label}</strong>. You cannot approve arrival at <strong>{checkpoints.find(c => c.id === selectedCheckpointId)?.label}</strong>. Squads must report to their assigned coordinates.
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isVerifying || !selectedTeamId || !selectedCheckpointId || isMismatch}
+                  className="w-full rounded-xl bg-purple-600 py-3.5 text-xs font-bold text-white shadow-lg hover:bg-purple-500 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  {isVerifying ? (
+                    <>
+                      <Loader className="h-4 w-4 animate-spin" /> Verifying...
+                    </>
+                  ) : (
+                    <>
+                      <Check className="h-4 w-4" /> Confirm Physical Verification
+                    </>
+                  )}
+                </button>
               </>
-            ) : (
-              <>
-                <Check className="h-4 w-4" /> Confirm Physical Verification
-              </>
-            )}
-          </button>
+            );
+          })()}
         </form>
 
       </div>

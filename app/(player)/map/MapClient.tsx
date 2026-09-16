@@ -14,16 +14,20 @@ interface Checkpoint {
   longitude: number;
   distortion_description?: string;
   verified?: boolean;
+  isCurrentTarget?: boolean;
 }
 
 interface MapClientProps {
   checkpoints: Checkpoint[];
+  currentTarget?: Checkpoint | null;
 }
 
-export default function MapClient({ checkpoints: initialCheckpoints }: MapClientProps) {
+export default function MapClient({ checkpoints: initialCheckpoints, currentTarget: initialCurrentTarget }: MapClientProps) {
   const [checkpoints, setCheckpoints] = useState(initialCheckpoints);
   const verifiedCount = checkpoints.filter(c => c.verified).length;
   const totalCount = checkpoints.length;
+
+  const currentTarget = checkpoints.find(c => c.isCurrentTarget) || initialCurrentTarget || null;
 
   // Realtime subscriptions for live updates
   useEffect(() => {
@@ -63,7 +67,7 @@ export default function MapClient({ checkpoints: initialCheckpoints }: MapClient
       
       {/* Interactive Map HUD (2 cols) */}
       <div className="lg:col-span-2">
-        <div className="glass-panel rounded-2xl p-4 border border-cyan-500/10 space-y-4">
+        <div className="glass-panel rounded-2xl p-4 border border-cyan-500/20 shadow-xl shadow-cyan-950/10 space-y-4">
           <div className="flex items-center justify-between border-b border-gray-800 pb-2">
             <span className="text-[10px] text-cyan font-bold uppercase tracking-widest flex items-center gap-1.5">
               <Compass className="h-3.5 w-3.5" /> HUD Live Map Feed
@@ -80,8 +84,53 @@ export default function MapClient({ checkpoints: initialCheckpoints }: MapClient
       {/* Sidebar HUD (1 col) */}
       <div className="space-y-6">
         
+        {/* Active Target Waypoint Panel */}
+        {currentTarget && !currentTarget.verified ? (
+          <div className="glass-panel rounded-2xl p-6 border border-amber-500/30 shadow-xl shadow-amber-950/20 space-y-3 bg-gradient-to-b from-amber-500/10 via-slate-950/80 to-slate-950">
+            <div className="flex items-center justify-between border-b border-amber-500/20 pb-2">
+              <span className="text-[10px] text-amber-400 font-bold uppercase tracking-widest flex items-center gap-1.5 animate-pulse">
+                <Target className="h-3.5 w-3.5 text-amber-400" /> Active Assigned Target
+              </span>
+              <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                PROCEED HERE
+              </span>
+            </div>
+
+            <div>
+              <h3 className="text-base font-black text-white uppercase tracking-wide">
+                {currentTarget.label}
+              </h3>
+              {currentTarget.distortion_description && (
+                <p className="text-xs text-amber-200/80 mt-1 italic leading-relaxed">
+                  "{currentTarget.distortion_description}"
+                </p>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-amber-500/20 bg-slate-950/80 p-2.5 text-[11px] text-gray-300 font-mono flex items-center justify-between">
+              <span className="text-gray-500">Coordinates:</span>
+              <span className="text-amber-400 font-bold">
+                {currentTarget.latitude.toFixed(4)}, {currentTarget.longitude.toFixed(4)}
+              </span>
+            </div>
+
+            <p className="text-[10px] text-gray-400 leading-normal">
+              Physically locate the WhiteHat organizer desk stationed at this anomaly to verify arrival and unlock your puzzle.
+            </p>
+          </div>
+        ) : verifiedCount === totalCount && totalCount > 0 ? (
+          <div className="glass-panel rounded-2xl p-6 border border-emerald-500/30 shadow-xl shadow-emerald-950/20 space-y-2 bg-gradient-to-b from-emerald-500/10 via-slate-950 to-slate-950 text-center">
+            <span className="text-xs font-black uppercase text-emerald-400 tracking-wider">
+              ALL WAYPOINTS COMPLETED!
+            </span>
+            <p className="text-[11px] text-gray-400">
+              All 6 physical milestones verified. Proceed to Decryptor to complete any remaining challenge terminals.
+            </p>
+          </div>
+        ) : null}
+
         {/* Mission Status Panel */}
-        <div className="glass-panel rounded-2xl p-6 border border-cyan-500/10 space-y-4">
+        <div className="glass-panel rounded-2xl p-6 border border-cyan-500/20 shadow-xl shadow-cyan-950/10 space-y-4">
           <h2 className="text-xs font-bold text-white uppercase tracking-wider border-b border-gray-800 pb-2 flex items-center gap-2">
             <MapPin className="h-4 w-4 text-cyan" /> Anomaly Status Summary
           </h2>

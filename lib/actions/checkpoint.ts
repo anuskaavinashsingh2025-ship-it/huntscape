@@ -2,11 +2,12 @@
 
 import { createClient } from '@/lib/supabase/server';
 import { logAdminAction } from './audit';
+import { revalidatePath } from 'next/cache';
 
-// Helper to check if a user is admin
-async function checkAdmin(supabase: any) {
+// Helper to check if a user is admin and get their id
+async function getVerifiedAdmin(supabase: any): Promise<{ isAdmin: boolean; userId: string | null }> {
   const { data: authData } = await supabase.auth.getUser();
-  if (!authData.user) return false;
+  if (!authData.user) return { isAdmin: false, userId: null };
 
   const [{ data: profile }, { data: adminRecord }] = await Promise.all([
     supabase
@@ -21,7 +22,13 @@ async function checkAdmin(supabase: any) {
       .maybeSingle(),
   ]);
 
-  return profile?.role === 'ADMIN' || (adminRecord && adminRecord.active === true);
+  const isAdmin = profile?.role === 'ADMIN' || (adminRecord && adminRecord.active === true);
+  return { isAdmin: !!isAdmin, userId: authData.user.id };
+}
+
+async function checkAdmin(supabase: any): Promise<boolean> {
+  const res = await getVerifiedAdmin(supabase);
+  return res.isAdmin;
 }
 
 // 1. GET ADMIN CHECKPOINTS
@@ -56,7 +63,7 @@ export async function getTeamsAction() {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from('teams')
-    .select('id, team_name, team_code, status')
+    .select('id, team_name, team_code, status, current_checkpoint_id')
     .order('team_name', { ascending: true });
 
   if (error) return { success: false, error: error.message };
@@ -80,20 +87,20 @@ export async function saveCheckpointAction(payload: {
   }
 
   const supabase = await createClient();
-  const isAdmin = await checkAdmin(supabase);
-  if (!isAdmin) return { success: false, error: 'Access denied: Admin command center only.' };
 
-  // Fetch active event id
-  const { data: activeEvent } = await supabase
-    .from('events')
-    .select('id')
-    .limit(1)
-    .single();
+  // Run admin verification and event query concurrently
+  const [adminCheck, activeEventRes] = await Promise.all([
+    getVerifiedAdmin(supabase),
+    !payload.id
+      ? supabase.from('events').select('id').limit(1).maybeSingle()
+      : Promise.resolve({ data: null })
+  ]);
 
-  if (!activeEvent) return { success: false, error: 'No active event setup found in database.' };
+  if (!adminCheck.isAdmin || !adminCheck.userId) {
+    return { success: false, error: 'Access denied: Admin command center only.' };
+  }
 
-  const checkpointData = {
-    event_id: activeEvent.id,
+  const checkpointData: any = {
     label: payload.label,
     latitude: Number(payload.latitude),
     longitude: Number(payload.longitude),
@@ -105,7 +112,7 @@ export async function saveCheckpointAction(payload: {
   };
 
   if (payload.id) {
-    // Update existing
+    // Update existing checkpoint directly without redundant event lookup
     const { error } = await supabase
       .from('map_checkpoints')
       .update(checkpointData)
@@ -113,13 +120,19 @@ export async function saveCheckpointAction(payload: {
 
     if (error) return { success: false, error: error.message };
 
-    await logAdminAction({
+    // Asynchronous audit log with pre-verified userId
+    logAdminAction({
       action: 'UPDATE_CHECKPOINT',
       targetType: 'map_checkpoints',
       targetId: payload.id,
-      metadata: checkpointData
+      metadata: checkpointData,
+      adminUserId: adminCheck.userId
     });
   } else {
+    const eventId = activeEventRes.data?.id;
+    if (!eventId) return { success: false, error: 'No active event setup found in database.' };
+    checkpointData.event_id = eventId;
+
     // Insert new
     const { data, error } = await supabase
       .from('map_checkpoints')
@@ -129,13 +142,18 @@ export async function saveCheckpointAction(payload: {
 
     if (error) return { success: false, error: error.message };
 
-    await logAdminAction({
+    // Asynchronous audit log with pre-verified userId
+    logAdminAction({
       action: 'CREATE_CHECKPOINT',
       targetType: 'map_checkpoints',
       targetId: data.id,
-      metadata: checkpointData
+      metadata: checkpointData,
+      adminUserId: adminCheck.userId
     });
   }
+
+  revalidatePath('/admin/checkpoints');
+  revalidatePath('/map');
 
   return { success: true };
 }
@@ -153,7 +171,42 @@ export async function verifyTeamCheckpointAction(teamId: string, checkpointId: s
   const isAdmin = await checkAdmin(supabase);
   if (!isAdmin) return { success: false, error: 'Access denied: Admin command center only.' };
 
-  // 1. Insert checkpoint verification
+  // 1. Fetch team details & assigned checkpoint
+  const { data: team, error: teamError } = await supabase
+    .from('teams')
+    .select('id, team_name, current_checkpoint_id')
+    .eq('id', teamId)
+    .maybeSingle();
+
+  if (teamError || !team) {
+    return { success: false, error: 'Team not found.' };
+  }
+
+  // If team has no assigned target yet, seed it
+  if (!team.current_checkpoint_id) {
+    await supabase.rpc('seed_team_route', { p_team_id: teamId });
+    const { data: refreshedTeam } = await supabase
+      .from('teams')
+      .select('current_checkpoint_id')
+      .eq('id', teamId)
+      .maybeSingle();
+    team.current_checkpoint_id = refreshedTeam?.current_checkpoint_id;
+  }
+
+  // 2. STRICT ROUTE VALIDATION: Team must physically verify at their assigned waypoint
+  if (team.current_checkpoint_id && team.current_checkpoint_id !== checkpointId) {
+    const [{ data: assignedCp }, { data: attemptedCp }] = await Promise.all([
+      supabase.from('map_checkpoints').select('label').eq('id', team.current_checkpoint_id).maybeSingle(),
+      supabase.from('map_checkpoints').select('label').eq('id', checkpointId).maybeSingle()
+    ]);
+
+    return {
+      success: false,
+      error: `Verification rejected: Squad "${team.team_name}" is assigned to "${assignedCp?.label || 'another waypoint'}", not "${attemptedCp?.label || 'this marker'}". Squads must report to their assigned coordinates.`
+    };
+  }
+
+  // 3. Insert checkpoint verification
   const { error: verificationError } = await supabase
     .from('team_checkpoint_verifications')
     .insert({
@@ -167,14 +220,14 @@ export async function verifyTeamCheckpointAction(teamId: string, checkpointId: s
     return { success: false, error: 'Verification failed: ' + verificationError.message };
   }
 
-  // 2. Serve a RANDOM question at this checkpoint
+  // 4. Serve a RANDOM question at this checkpoint
   const { error: assignError } = await supabase.rpc('assign_random_question', {
     p_team_id: teamId,
     p_checkpoint_id: checkpointId,
   });
 
   if (assignError) {
-    return { success: false, error: assignError.message };
+    console.warn('assign_random_question notice:', assignError.message);
   }
 
   // Log action
@@ -183,6 +236,16 @@ export async function verifyTeamCheckpointAction(teamId: string, checkpointId: s
     targetType: 'team_checkpoint_verifications',
     metadata: { teamId, checkpointId }
   });
+
+  revalidatePath('/admin/checkpoints');
+  revalidatePath('/admin/teams');
+  revalidatePath(`/admin/teams/${teamId}`);
+  revalidatePath('/admin/verify');
+  revalidatePath('/dashboard');
+  revalidatePath('/team');
+  revalidatePath('/progress');
+  revalidatePath('/challenge');
+  revalidatePath('/map');
 
   return { success: true };
 }
@@ -210,20 +273,27 @@ export async function getPlayerCheckpointsAction() {
   const checkpoints = checkpointsRes.data;
   const teamId = membership?.team_id || null;
 
-  // 2. Fetch verifications for player's team
+  // 2. Fetch verifications and current assigned target for player's team
   let verifications: any[] = [];
+  let currentCheckpointId: string | null = null;
+
   if (teamId) {
-    const { data: verifData } = await supabase
-      .from('team_checkpoint_verifications')
-      .select('checkpoint_id')
-      .eq('team_id', teamId);
-    
+    // Seed initial random route if team has no target yet (idempotent, safe)
+    await supabase.rpc('seed_team_route', { p_team_id: teamId });
+
+    const [{ data: teamRow }, { data: verifData }] = await Promise.all([
+      supabase.from('teams').select('current_checkpoint_id').eq('id', teamId).maybeSingle(),
+      supabase.from('team_checkpoint_verifications').select('checkpoint_id').eq('team_id', teamId),
+    ]);
+
+    currentCheckpointId = teamRow?.current_checkpoint_id || null;
     verifications = verifData || [];
   }
 
-  // 3. Map checkpoints with verified status
+  // 3. Map checkpoints with verified and currentTarget status
   const mappedCheckpoints = checkpoints.map((c: any) => {
     const isVerified = verifications.some((v: any) => v.checkpoint_id === c.id);
+    const isCurrentTarget = c.id === currentCheckpointId;
     return {
       id: c.id,
       label: c.label,
@@ -231,11 +301,14 @@ export async function getPlayerCheckpointsAction() {
       longitude: c.longitude,
       distortion_description: c.distortion_description,
       display_order: c.display_order,
-      verified: isVerified
+      verified: isVerified,
+      isCurrentTarget
     };
   });
 
-  return { success: true, checkpoints: mappedCheckpoints };
+  const currentTarget = mappedCheckpoints.find((c: any) => c.isCurrentTarget) || null;
+
+  return { success: true, checkpoints: mappedCheckpoints, currentTarget };
 }
 
 // ADMIN ACTION: Get team checkpoint and challenge status
@@ -269,7 +342,7 @@ export async function getTeamCheckpointStatusAction(teamId: string) {
       .eq('team_id', teamId),
     supabase
       .from('challenge_assignments')
-      .select('challenge_id, status')
+      .select('id, checkpoint_id, challenge_id, status, challenges(id, title, points)')
       .eq('team_id', teamId),
     supabase
       .from('challenge_attempts')
@@ -285,17 +358,32 @@ export async function getTeamCheckpointStatusAction(teamId: string) {
     const verification = verifications?.find((v: any) => v.checkpoint_id === cp.id);
     const isVerified = !!verification;
 
+    // Look for assignment by checkpoint_id or challenge_id
+    const assignment = assignments?.find(
+      (a: any) => a.checkpoint_id === cp.id || (cp.challenge_id && a.challenge_id === cp.challenge_id)
+    );
+
+    const assignmentChallenge: any = Array.isArray(assignment?.challenges)
+      ? assignment.challenges[0]
+      : assignment?.challenges;
+    const cpChallenge: any = Array.isArray(cp.challenges)
+      ? cp.challenges[0]
+      : cp.challenges;
+
+    const challengeId = assignment?.challenge_id || cp.challenge_id;
+    const challengeTitle = assignmentChallenge?.title || cpChallenge?.title;
+    const challengePoints = assignmentChallenge?.points || cpChallenge?.points;
+
     let challengeStatus = null;
-    if (cp.challenge_id && isVerified) {
-      const assignment = assignments?.find((a: any) => a.challenge_id === cp.challenge_id);
-      const challengeAttempts = attempts?.filter((a: any) => a.challenge_id === cp.challenge_id) || [];
+    if (challengeId) {
+      const challengeAttempts = attempts?.filter((a: any) => a.challenge_id === challengeId) || [];
       const pointsEarned = challengeAttempts.reduce((sum: number, a: any) => sum + (a.points_awarded || 0), 0);
 
       challengeStatus = {
-        id: cp.challenge_id,
-        title: cp.challenges?.title,
-        points: cp.challenges?.points,
-        status: assignment?.status || 'LOCKED',
+        id: challengeId,
+        title: challengeTitle,
+        points: challengePoints,
+        status: assignment?.status || (isVerified ? 'UNLOCKED' : 'LOCKED'),
         attempts_used: challengeAttempts.length,
         points_earned: pointsEarned
       };
@@ -306,7 +394,7 @@ export async function getTeamCheckpointStatusAction(teamId: string) {
         id: cp.id,
         label: cp.label,
         display_order: cp.display_order,
-        challenge_id: cp.challenge_id
+        challenge_id: challengeId
       },
       verification: verification ? {
         verified_at: verification.verified_at

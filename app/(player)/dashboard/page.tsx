@@ -27,6 +27,8 @@ export default async function PlayerDashboard() {
   const members = teamRes.success ? (teamRes.members || []) : [];
   const stats = progressRes.success ? progressRes.stats : null;
 
+  const currentTargetCheckpoint = progressRes.success ? (progressRes.currentTargetCheckpoint || null) : null;
+
   // Determine current game loop objective text
   let currentObjective = "Form a crew to unlock coordinate scanner HUD.";
   let objectiveSub = "Navigate to the Team tab or register a squad below to begin the hunt.";
@@ -42,10 +44,16 @@ export default async function PlayerDashboard() {
       } else if (verifiedCount > completedCount) {
         currentObjective = "UNLOCKED MISSION: Decrypt Dispatched Challenge Terminals";
         objectiveSub = "A mystery puzzle is active on your dashboard. Open the challenge decrypter tab to submit the flag.";
+      } else if (currentTargetCheckpoint) {
+        currentObjective = `NEXT DESTINATION: Reach ${currentTargetCheckpoint.label}`;
+        objectiveSub = `Your assigned location is ${currentTargetCheckpoint.label}. Travel to this waypoint on campus to verify arrival with the station volunteer.`;
       } else {
         currentObjective = `INVESTIGATE: Locate Anomaly Milestone #0${Math.min(6, verifiedCount + 1)}`;
         objectiveSub = "Open the campus map grid, physically travel to the coordinates, and locate the volunteer to verify.";
       }
+    } else if (currentTargetCheckpoint) {
+      currentObjective = `NEXT DESTINATION: Reach ${currentTargetCheckpoint.label}`;
+      objectiveSub = `Your assigned location is ${currentTargetCheckpoint.label}. Travel to this waypoint on campus to verify arrival with the station volunteer.`;
     } else {
       currentObjective = "INVESTIGATE: Locate Anomaly Milestone #01";
       objectiveSub = "Open the campus map grid, physically travel to the coordinates, and locate the volunteer to verify.";
@@ -225,19 +233,52 @@ export default async function PlayerDashboard() {
           </div>
 
           {/* Active Objective Banner */}
-          <div className="rounded-2xl border border-gray-800 bg-gray-950 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-start gap-3">
-              <AlertCircle className="h-5 w-5 text-cyan shrink-0 mt-0.5" />
-              <div>
-                <h3 className="text-xs font-bold text-gray-500 uppercase tracking-widest">Active Operations Directive</h3>
-                <p className="mt-1 text-sm font-bold text-white uppercase tracking-wide leading-relaxed">
+          <div className={`rounded-2xl border p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-all ${
+            currentTargetCheckpoint && (stats?.checkpointsVerified || 0) === (stats?.challengesCompleted || 0) && (stats?.challengesCompleted || 0) < 6
+              ? 'border-amber-500/40 bg-gradient-to-r from-amber-500/15 via-slate-950/80 to-slate-950 shadow-xl shadow-amber-950/20'
+              : 'border-cyan-500/20 bg-gray-950/70 shadow-xl shadow-cyan-950/10'
+          }`}>
+            <div className="flex items-start gap-3.5">
+              <div className={`h-10 w-10 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                currentTargetCheckpoint && (stats?.checkpointsVerified || 0) === (stats?.challengesCompleted || 0) && (stats?.challengesCompleted || 0) < 6
+                  ? 'bg-amber-500/20 border border-amber-500/40 text-amber-400 animate-pulse'
+                  : 'bg-cyan-500/15 border border-cyan-500/30 text-cyan'
+              }`}>
+                <Target className="h-5 w-5" />
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-xs font-bold text-gray-400 uppercase tracking-widest">Active Operations Directive</h3>
+                  {currentTargetCheckpoint && (stats?.checkpointsVerified || 0) === (stats?.challengesCompleted || 0) && (stats?.challengesCompleted || 0) < 6 && (
+                    <span className="px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                      NEXT TARGET: {currentTargetCheckpoint.label}
+                    </span>
+                  )}
+                </div>
+                <p className="text-base font-black text-white uppercase tracking-wide leading-relaxed">
                   {currentObjective}
                 </p>
-                <p className="text-xs text-gray-400 mt-0.5">
+                <p className="text-xs text-gray-400">
                   {objectiveSub}
                 </p>
               </div>
             </div>
+
+            <Link
+              href={
+                (stats?.checkpointsVerified || 0) > (stats?.challengesCompleted || 0)
+                  ? '/challenge'
+                  : '/map'
+              }
+              className={`shrink-0 px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-all self-start sm:self-auto ${
+                (stats?.checkpointsVerified || 0) > (stats?.challengesCompleted || 0)
+                  ? 'btn-cyber-primary'
+                  : 'bg-amber-500 text-slate-950 hover:bg-amber-400 font-black shadow-lg shadow-amber-500/20'
+              }`}
+            >
+              <span>{ (stats?.checkpointsVerified || 0) > (stats?.challengesCompleted || 0) ? 'Open Challenge' : 'View Target on Map' }</span>
+              <ChevronRight className="h-4 w-4" />
+            </Link>
           </div>
 
           {/* Stats and Team Roster Grid */}
