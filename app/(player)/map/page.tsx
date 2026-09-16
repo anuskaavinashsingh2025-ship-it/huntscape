@@ -4,6 +4,7 @@ import MapClient from './MapClient';
 export default async function PlayerMapPage() {
   const res = await getPlayerCheckpointsAction();
   const checkpoints = res.success ? (res.checkpoints || []) : [];
+  const currentTarget = res.success ? (res.currentTarget || null) : null;
 
   return (
     <div className="space-y-6">
@@ -12,7 +13,10 @@ export default async function PlayerMapPage() {
         <p className="text-sm text-gray-400">Scan campus landmarks and physically investigate identified anomalies.</p>
       </div>
 
-      <MapClient checkpoints={checkpoints} />
+      <MapClient 
+        checkpoints={checkpoints} 
+        currentTarget={currentTarget}
+      />
     </div>
   );
 }

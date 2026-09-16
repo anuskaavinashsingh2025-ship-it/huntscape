@@ -15,7 +15,8 @@ import {
   CheckCircle2,
   ChevronRight,
   ArrowLeft,
-  Clock
+  Clock,
+  ShieldAlert
 } from 'lucide-react';
 import { submitChallengeAnswerAction, getChallengeDetailsAction } from '@/lib/actions/challenge';
 import Link from 'next/link';
@@ -61,6 +62,26 @@ interface Stage {
   stageNum: number;
   kind: StageKind;
   assignment?: ChallengeAssignment;
+}
+
+// Masks internal cipher category titles (e.g., "ASCII #02", "Polybius #05") into neutral "Cipher Transmission" titles
+function getDisplayTitle(rawTitle?: string | null, stageNum?: number | null): string {
+  if (!rawTitle) return stageNum ? `Cipher Transmission #0${stageNum}` : 'Cipher Transmission';
+
+  // 1. Any internal categorized titles like "GEO #10", "ASCII #02", "Base64 #12", "Polybius #05", "Morse #04", "Pictogram #03"
+  const numberedMatch = rawTitle.match(/#\s*(\d+)/);
+  if (numberedMatch) {
+    const num = numberedMatch[1];
+    return `Cipher Transmission #${num.padStart(2, '0')}`;
+  }
+
+  // 2. Any explicit category keywords without numbers
+  const cipherPatterns = /\b(geo|geoguessr|ascii|base64|polybius|morse|pictogram|caesar|rot13|vigenere|substitution|hash|stego|crypto)\b/i;
+  if (cipherPatterns.test(rawTitle)) {
+    return stageNum ? `Cipher Transmission #0${stageNum}` : 'Cipher Transmission';
+  }
+
+  return rawTitle;
 }
 
 export default function ChallengeClient({ hasTeam, initialChallenges }: ChallengeClientProps) {
@@ -210,13 +231,20 @@ const stages: Stage[] = Array.from({ length: TOTAL_STAGES }).map((_, i) => {
         }, 1200);
       } else {
         setError(res.error || 'Incorrect answer — try again.');
-        setChallenges(prev =>
-          prev.map(asgn =>
-            asgn.challenges.id === challengeId
-              ? { ...asgn, attemptsUsed: asgn.attemptsUsed + 1 }
-              : asgn
-          )
-        );
+        if ((res as any).autoFailed) {
+          router.refresh();
+          setTimeout(() => {
+            window.location.reload();
+          }, 2200);
+        } else {
+          setChallenges(prev =>
+            prev.map(asgn =>
+              asgn.challenges.id === challengeId
+                ? { ...asgn, attemptsUsed: (asgn.attemptsUsed || 0) + 1 }
+                : asgn
+            )
+          );
+        }
       }
     } catch (err: any) {
       setError('Verification error: ' + err.message);
@@ -250,11 +278,21 @@ const stages: Stage[] = Array.from({ length: TOTAL_STAGES }).map((_, i) => {
                 DECRYPTER TERMINAL STAGE #0{openedStage.stageNum}
               </span>
               <h2 className="text-lg font-black text-white uppercase tracking-wider flex items-center gap-2">
-                <Target className="h-5 w-5 text-cyan" /> {ch.title}
+                <Target className="h-5 w-5 text-cyan" /> {getDisplayTitle(ch.title, openedStage.stageNum)}
               </h2>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              <span className={`px-2.5 py-0.5 rounded-full border text-[10px] font-black uppercase flex items-center gap-1 font-mono ${
+                (asgn.attemptsUsed || 0) === 0
+                  ? 'bg-cyan-500/15 border-cyan-500/30 text-cyan'
+                  : (asgn.attemptsUsed || 0) === 1
+                    ? 'bg-amber-500/15 border-amber-500/40 text-amber-400 animate-pulse'
+                    : 'bg-red-500/15 border-red-500/40 text-red-400'
+              }`}>
+                <ShieldAlert className="h-3.5 w-3.5" />
+                {Math.max(0, 2 - (asgn.attemptsUsed || 0))} {Math.max(0, 2 - (asgn.attemptsUsed || 0)) === 1 ? 'ATTEMPT' : 'ATTEMPTS'} LEFT
+              </span>
               <span className="px-2.5 py-0.5 rounded-full bg-gray-950 border border-gray-800 text-[10px] font-bold uppercase text-gray-300 flex items-center gap-1 font-mono tabular-nums">
                 <Clock className="h-3.5 w-3.5" /> {String(mm).padStart(2, '0')}:{String(ss).padStart(2, '0')}
               </span>
@@ -296,7 +334,27 @@ const stages: Stage[] = Array.from({ length: TOTAL_STAGES }).map((_, i) => {
               </div>
             )}
 
-            {!successMessage && (
+            {/* Warning when 1 attempt remaining */}
+            {(asgn.attemptsUsed || 0) === 1 && !successMessage && (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300 flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
+                <span>
+                  <strong>Caution:</strong> 1 of 2 attempts used! Only 1 attempt remaining. A second wrong submission will fail this terminal (-50 PTS penalty).
+                </span>
+              </div>
+            )}
+
+            {/* Locked notice when attempts exhausted */}
+            {(asgn.attemptsUsed || 0) >= 2 && !successMessage && (
+              <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-400 flex items-center gap-2">
+                <XCircle className="h-4 w-4 shrink-0 text-red-400" />
+                <span>
+                  <strong>Terminal Locked:</strong> Maximum 2 attempts exhausted. This checkpoint has failed.
+                </span>
+              </div>
+            )}
+
+            {!successMessage && (asgn.attemptsUsed || 0) < 2 && (
               <form onSubmit={(e) => handleSubmit(e, ch.id)} className="space-y-1.5">
                 <label className="block text-[10px] font-bold uppercase tracking-widest text-gray-400">
                   Enter Decrypted Variable
@@ -376,7 +434,7 @@ const stages: Stage[] = Array.from({ length: TOTAL_STAGES }).map((_, i) => {
                       Stage #0{stage.stageNum}
                     </span>
                     <h3 className="text-xs font-bold text-white uppercase tracking-wide truncate">
-                      {ch.title}
+                      {getDisplayTitle(ch.title, stage.stageNum)}
                     </h3>
                   </div>
                 </div>
@@ -401,10 +459,10 @@ const stages: Stage[] = Array.from({ length: TOTAL_STAGES }).map((_, i) => {
                   </div>
                   <div className="min-w-0">
                     <span className="text-[9px] font-mono text-cyan uppercase tracking-widest block">
-                      Stage #0{stage.stageNum}
+                      Stage #0{stage.stageNum} · {stage.assignment.attemptsUsed || 0}/2 Attempts
                     </span>
                     <h3 className="text-xs font-bold text-white uppercase tracking-wide truncate">
-                      {ch.title}
+                      {getDisplayTitle(ch.title, stage.stageNum)}
                     </h3>
                   </div>
                 </div>

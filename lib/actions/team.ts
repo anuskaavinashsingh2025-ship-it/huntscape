@@ -2,6 +2,8 @@
 
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { getOrCreateUserProfile } from '@/lib/supabase/profile';
+import { logAdminAction } from './audit';
 import { revalidatePath } from 'next/cache';
 
 function generateTeamCode(): string {
@@ -25,6 +27,7 @@ export async function createTeamAction(teamName: string) {
   }
 
   const userId = authData.user.id;
+  await getOrCreateUserProfile(authData.user);
 
   // 1. Check if user already belongs to a team
   const { data: memberCheck } = await supabase
@@ -153,6 +156,7 @@ export async function joinTeamAction(teamCode: string) {
   }
 
   const userId = authData.user.id;
+  await getOrCreateUserProfile(authData.user);
 
   // 1. Check if user already in a team
   const { data: memberCheck } = await supabase
@@ -207,7 +211,8 @@ export async function joinTeamAction(teamCode: string) {
 
   const currentSize = members?.length || 1;
   if (currentSize >= 2 && team.status === 'REGISTERED') {
-    await supabase.from('teams').update({ status: 'ACTIVE' }).eq('id', team.id);
+    const adminClient = createAdminClient();
+    await adminClient.from('teams').update({ status: 'ACTIVE' }).eq('id', team.id);
   }
 
   revalidatePath('/dashboard');
@@ -272,7 +277,9 @@ export async function getTeamDetailsAction() {
     joined_at: m.joined_at
   }));
 
-  const teamStatus = members.length >= 2 ? 'READY' : 'FORMING';
+  const teamStatus = (team.status === 'DISQUALIFIED' || team.status === 'FINISHED')
+    ? team.status
+    : (team.status === 'ACTIVE' || members.length >= 2 ? 'READY' : 'FORMING');
   const isLeader = team.leader_id === userId || members.some((m: any) => m.id === userId && m.role_in_team === 'LEADER');
 
   return {
@@ -409,6 +416,7 @@ export async function getTeamByCodeAction(teamCode: string) {
 }
 
 // ADMIN ACTION: Get all teams with members
+// ADMIN ACTION: Get all teams with members and calculated points
 export async function getAllTeamsWithMembersAction() {
   const supabase = await createClient();
   const { data: authData } = await supabase.auth.getUser();
@@ -431,28 +439,265 @@ export async function getAllTeamsWithMembersAction() {
   const isAdmin = profile?.role === 'ADMIN' || (adminRecord && adminRecord.active === true);
   if (!isAdmin) return { success: false, error: 'Forbidden: Admin access required' };
 
-  // Fetch teams with members and profiles
-  const { data: teams, error } = await supabase
-    .from('teams')
-    .select(`
-      id,
-      team_name,
-      team_code,
-      status,
-      created_at,
-      team_members (
+  // Concurrently fetch teams, members, attempts, penalties, fragments, and verifications
+  const [
+    { data: teams, error },
+    { data: attempts },
+    { data: penalties },
+    { data: fragments },
+    { data: verifications }
+  ] = await Promise.all([
+    supabase
+      .from('teams')
+      .select(`
         id,
-        role_in_team,
-        profiles (
+        team_name,
+        team_code,
+        status,
+        leader_id,
+        current_checkpoint_id,
+        created_at,
+        team_members (
           id,
-          name,
-          registration_number
+          user_id,
+          role_in_team,
+          joined_at,
+          profiles (
+            id,
+            name,
+            registration_number
+          )
         )
-      )
-    `)
-    .order('created_at', { ascending: false });
+      `)
+      .order('created_at', { ascending: false }),
+    supabase.from('challenge_attempts').select('team_id, points_awarded'),
+    supabase.from('penalties').select('team_id, points_deducted'),
+    supabase.from('team_fragments').select('team_id'),
+    supabase.from('team_checkpoint_verifications').select('team_id')
+  ]);
 
   if (error) return { success: false, error: error.message };
 
-  return { success: true, teams };
+  // Aggregate points, penalties, fragments, verifications
+  const earnedByTeam: Record<string, number> = {};
+  for (const a of attempts || []) {
+    earnedByTeam[a.team_id] = (earnedByTeam[a.team_id] || 0) + (a.points_awarded || 0);
+  }
+
+  const dockedByTeam: Record<string, number> = {};
+  for (const p of penalties || []) {
+    dockedByTeam[p.team_id] = (dockedByTeam[p.team_id] || 0) + (p.points_deducted || 0);
+  }
+
+  const fragmentsByTeam: Record<string, number> = {};
+  for (const f of fragments || []) {
+    fragmentsByTeam[f.team_id] = (fragmentsByTeam[f.team_id] || 0) + 1;
+  }
+
+  const verificationsByTeam: Record<string, number> = {};
+  for (const v of verifications || []) {
+    verificationsByTeam[v.team_id] = (verificationsByTeam[v.team_id] || 0) + 1;
+  }
+
+  const enrichedTeams = (teams || []).map((t: any) => {
+    const earned = earnedByTeam[t.id] || 0;
+    const docked = dockedByTeam[t.id] || 0;
+    return {
+      ...t,
+      points: earned - docked,
+      earned_points: earned,
+      docked_points: docked,
+      fragments_count: fragmentsByTeam[t.id] || 0,
+      verifications_count: verificationsByTeam[t.id] || 0
+    };
+  });
+
+  return { success: true, teams: enrichedTeams };
+}
+
+// ADMIN ACTION: Get detailed info for a single team
+export async function adminGetTeamDetailAction(teamId: string) {
+  if (!teamId) return { success: false, error: 'Team ID is required' };
+
+  const supabase = await createClient();
+  const { data: authData } = await supabase.auth.getUser();
+  if (!authData.user) return { success: false, error: 'Unauthorized' };
+
+  // Verify admin
+  const [{ data: profile }, { data: adminRecord }] = await Promise.all([
+    supabase.from('profiles').select('role').eq('id', authData.user.id).maybeSingle(),
+    supabase.from('admin_users').select('active').eq('user_id', authData.user.id).maybeSingle(),
+  ]);
+
+  const isAdmin = profile?.role === 'ADMIN' || (adminRecord && adminRecord.active === true);
+  if (!isAdmin) return { success: false, error: 'Forbidden: Admin access required' };
+
+  // Concurrently fetch team, members, attempts, penalties, fragments, verifications
+  const [
+    { data: team, error: teamError },
+    { data: membersRaw },
+    { data: attempts },
+    { data: penalties },
+    { data: fragments },
+    { data: verifications }
+  ] = await Promise.all([
+    supabase
+      .from('teams')
+      .select(`
+        id,
+        team_name,
+        team_code,
+        status,
+        leader_id,
+        current_checkpoint_id,
+        created_at,
+        events (
+          id,
+          name,
+          status
+        )
+      `)
+      .eq('id', teamId)
+      .maybeSingle(),
+    supabase
+      .from('team_members')
+      .select(`
+        id,
+        user_id,
+        role_in_team,
+        joined_at,
+        profiles (
+          id,
+          name,
+          registration_number,
+          role
+        )
+      `)
+      .eq('team_id', teamId),
+    supabase.from('challenge_attempts').select('points_awarded, is_correct, created_at').eq('team_id', teamId),
+    supabase.from('penalties').select('points_deducted, reason, created_at').eq('team_id', teamId),
+    supabase.from('team_fragments').select('fragment_key, unlocked_at').eq('team_id', teamId),
+    supabase.from('team_checkpoint_verifications').select('checkpoint_id, verified_at').eq('team_id', teamId)
+  ]);
+
+  if (teamError || !team) return { success: false, error: 'Team not found' };
+
+  // Fetch current checkpoint label if routed
+  let targetCheckpoint: { id: string; label: string; display_order: number } | null = null;
+  if (team.current_checkpoint_id) {
+    const { data: cp } = await supabase
+      .from('map_checkpoints')
+      .select('id, label, display_order')
+      .eq('id', team.current_checkpoint_id)
+      .maybeSingle();
+    targetCheckpoint = cp;
+  }
+
+  const earned = (attempts || []).reduce((sum: number, a: any) => sum + (a.points_awarded || 0), 0);
+  const docked = (penalties || []).reduce((sum: number, p: any) => sum + (p.points_deducted || 0), 0);
+  const solvedCount = (attempts || []).filter((a: any) => a.is_correct).length;
+
+  const members = (membersRaw || []).map((m: any) => ({
+    id: m.id,
+    user_id: m.user_id,
+    name: m.profiles?.name || 'Operative',
+    registration_number: m.profiles?.registration_number || 'UNASSIGNED',
+    role_in_team: m.role_in_team,
+    joined_at: m.joined_at
+  }));
+
+  return {
+    success: true,
+    team: {
+      ...team,
+      current_checkpoint: targetCheckpoint,
+      points: earned - docked,
+      earned_points: earned,
+      docked_points: docked,
+      solved_count: solvedCount,
+      fragments_count: (fragments || []).length,
+      verifications_count: (verifications || []).length
+    },
+    members,
+    penalties: penalties || []
+  };
+}
+
+// ADMIN ACTION: Update team status
+export async function adminUpdateTeamStatusAction(teamId: string, status: 'ACTIVE' | 'REGISTERED') {
+  if (!teamId || !status) return { success: false, error: 'Missing parameters' };
+
+  const supabase = await createClient();
+  const { data: authData } = await supabase.auth.getUser();
+  if (!authData.user) return { success: false, error: 'Unauthorized' };
+
+  const { data: adminRecord } = await supabase.from('admin_users').select('active').eq('user_id', authData.user.id).maybeSingle();
+  const { data: profile } = await supabase.from('profiles').select('role').eq('id', authData.user.id).maybeSingle();
+  if (profile?.role !== 'ADMIN' && (!adminRecord || !adminRecord.active)) {
+    return { success: false, error: 'Forbidden: Admin access required' };
+  }
+
+  const adminClient = createAdminClient();
+  const { error } = await adminClient
+    .from('teams')
+    .update({ status, updated_at: new Date().toISOString() })
+    .eq('id', teamId);
+
+  if (error) return { success: false, error: error.message };
+
+  await logAdminAction({
+    action: 'UPDATE_TEAM_STATUS',
+    targetType: 'teams',
+    targetId: teamId,
+    metadata: { newStatus: status }
+  });
+
+  revalidatePath('/admin/teams');
+  revalidatePath(`/admin/teams/${teamId}`);
+  revalidatePath('/dashboard');
+  revalidatePath('/team');
+
+  return { success: true };
+}
+
+// ADMIN ACTION: Disband team from admin console
+export async function adminDisbandTeamAction(teamId: string) {
+  if (!teamId) return { success: false, error: 'Team ID is required' };
+
+  const supabase = await createClient();
+  const { data: authData } = await supabase.auth.getUser();
+  if (!authData.user) return { success: false, error: 'Unauthorized' };
+
+  const { data: adminRecord } = await supabase.from('admin_users').select('active').eq('user_id', authData.user.id).maybeSingle();
+  const { data: profile } = await supabase.from('profiles').select('role').eq('id', authData.user.id).maybeSingle();
+  if (profile?.role !== 'ADMIN' && (!adminRecord || !adminRecord.active)) {
+    return { success: false, error: 'Forbidden: Admin access required' };
+  }
+
+  const adminClient = createAdminClient();
+
+  // Cascade delete all child records
+  await adminClient.from('team_checkpoint_verifications').delete().eq('team_id', teamId);
+  await adminClient.from('challenge_assignments').delete().eq('team_id', teamId);
+  await adminClient.from('challenge_attempts').delete().eq('team_id', teamId);
+  await adminClient.from('team_fragments').delete().eq('team_id', teamId);
+  await adminClient.from('penalties').delete().eq('team_id', teamId);
+  await adminClient.from('notifications').delete().eq('team_id', teamId);
+  await adminClient.from('team_members').delete().eq('team_id', teamId);
+
+  const { error } = await adminClient.from('teams').delete().eq('id', teamId);
+  if (error) return { success: false, error: error.message };
+
+  await logAdminAction({
+    action: 'DISBAND_TEAM',
+    targetType: 'teams',
+    targetId: teamId
+  });
+
+  revalidatePath('/admin');
+  revalidatePath('/admin/teams');
+  revalidatePath('/dashboard');
+  revalidatePath('/team');
+
+  return { success: true };
 }

@@ -7,8 +7,8 @@ export default async function PlayerTeamPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-white">Team Management</h1>
-        <p className="text-sm text-gray-400">Manage squad members and copy invite codes</p>
+        <h1 className="text-2xl font-bold text-white uppercase tracking-wider">Squad Management</h1>
+        <p className="text-sm text-gray-400">Manage squad operatives, copy enlistment codes, and configure crew telemetry.</p>
       </div>
 
       <TeamDashboardClient initialData={res} />

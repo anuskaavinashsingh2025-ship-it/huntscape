@@ -1,8 +1,8 @@
 import Navbar from '@/components/Navbar';
 import AdminSidebar from '@/components/admin/AdminSidebar';
-import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
+import { getOrCreateUserProfile } from '@/lib/supabase/profile';
 
 export default async function AdminLayout({
   children,
@@ -16,12 +16,8 @@ export default async function AdminLayout({
     redirect('/login?redirect=/admin');
   }
 
-  const [{ data: profile }, { data: adminRecord }] = await Promise.all([
-    supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', authData.user.id)
-      .maybeSingle(),
+  const [profile, { data: adminRecord }] = await Promise.all([
+    getOrCreateUserProfile(authData.user),
     supabase
       .from('admin_users')
       .select('active')
@@ -35,7 +31,7 @@ export default async function AdminLayout({
     redirect('/dashboard?error=unauthorized_admin_access');
   }
 
-  const user = profile || { email: authData.user.email, role: 'ADMIN' };
+  const user = profile;
 
   // Reject unauthenticated access and redirect to login
   if (!user) {
@@ -46,7 +42,7 @@ export default async function AdminLayout({
     <div className="min-h-screen flex flex-col bg-[#050811] text-gray-100 selection:bg-purple-500 selection:text-white">
       <Navbar user={user} />
 
-      <div className="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 flex flex-col md:flex-row gap-6">
+      <div className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 flex flex-col md:flex-row gap-6 md:gap-8">
         <AdminSidebar />
         <main className="flex-1 min-w-0">{children}</main>
       </div>

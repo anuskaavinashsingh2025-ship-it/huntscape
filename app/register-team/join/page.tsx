@@ -4,6 +4,8 @@ import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import { getTeamByCodeAction } from '@/lib/actions/team';
 
+import { getOrCreateUserProfile } from '@/lib/supabase/profile';
+
 export default async function JoinTeamPage({
   searchParams,
 }: {
@@ -20,20 +22,14 @@ export default async function JoinTeamPage({
   }
 
   // Fetch profile and current squad membership in parallel
-  const [{ data: profile }, { data: membershipRecord }] = await Promise.all([
-    supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', authData.user.id)
-      .maybeSingle(),
+  const [user, { data: membershipRecord }] = await Promise.all([
+    getOrCreateUserProfile(authData.user),
     supabase
       .from('team_members')
       .select('team_id, role_in_team, teams ( id, team_name, team_code )')
       .eq('user_id', authData.user.id)
       .maybeSingle(),
   ]);
-
-  const user = profile || { email: authData.user.email, role: 'PLAYER' };
 
   let currentTeam: { id: string; team_name: string; team_code: string; role_in_team: string } | null = null;
   if (membershipRecord?.teams) {

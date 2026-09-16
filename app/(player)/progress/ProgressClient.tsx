@@ -45,6 +45,7 @@ interface Stats {
   hintsUsed: number;
   currentStage: number;
   points?: number; // optional explicit override for displayed points
+  totalPoints?: number;
 }
 
 interface ProgressClientProps {
@@ -427,7 +428,7 @@ export default function ProgressClient({
                   <Star className="h-3.5 w-3.5 text-magenta" />
                 </div>
                 <div className="space-y-0.5">
-                  <div className="text-sm font-black text-white">{displayStats.points ?? displayStats.challengesCompleted * 100}</div>
+                  <div className="text-sm font-black text-white">{displayStats.totalPoints ?? displayStats.points ?? (displayStats.challengesCompleted * 100)}</div>
                   <span className="text-[7px] text-magenta font-black uppercase block tracking-wider">Keep it up!</span>
                 </div>
               </div>

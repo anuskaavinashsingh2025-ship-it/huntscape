@@ -17,8 +17,8 @@ import {
   Mail,
   UserCheck
 } from 'lucide-react';
-import { cookies } from 'next/headers';
 import { createClient } from '@/lib/supabase/server';
+import { getOrCreateUserProfile } from '@/lib/supabase/profile';
 
 export default async function Home() {
   const supabase = await createClient();
@@ -26,12 +26,7 @@ export default async function Home() {
   let user = null;
 
   if (authData.user) {
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', authData.user.id)
-      .maybeSingle();
-    user = profile || { email: authData.user.email, role: 'PLAYER' };
+    user = await getOrCreateUserProfile(authData.user);
   }
 
   return (

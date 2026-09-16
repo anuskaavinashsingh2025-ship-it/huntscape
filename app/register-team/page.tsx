@@ -5,6 +5,8 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 
+import { getOrCreateUserProfile } from '@/lib/supabase/profile';
+
 export default async function RegisterTeamLanding() {
   const supabase = await createClient();
   const { data: authData } = await supabase.auth.getUser();
@@ -13,13 +15,7 @@ export default async function RegisterTeamLanding() {
     redirect('/login?redirect=/register-team');
   }
 
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('*')
-    .eq('id', authData.user.id)
-    .single();
-
-  const user = profile || { email: authData.user.email, role: 'PLAYER' };
+  const user = await getOrCreateUserProfile(authData.user);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#050811] text-gray-100 selection:bg-cyan-500 selection:text-black">
