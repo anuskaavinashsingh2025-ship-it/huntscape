@@ -49,13 +49,14 @@ export async function getChallengeDetailsAction() {
   // Seed this team's random route on first load (idempotent; no-op once set).
   await supabase.rpc('seed_team_route', { p_team_id: teamId });
 
-  // Concurrently fetch team row, assignments, checkpoints, fragments, and attempts
+  // Concurrently fetch team row, assignments, checkpoints, fragments, attempts, and penalties
   const [
     { data: teamRow },
     assignmentsRes,
     { data: checkpoints },
     { data: frags },
-    { data: attemptsData }
+    { data: attemptsData },
+    { data: penaltiesData }
   ] = await Promise.all([
     supabase.from('teams').select('current_checkpoint_id').eq('id', teamId).maybeSingle(),
     supabase
@@ -66,10 +67,13 @@ export async function getChallengeDetailsAction() {
     supabase.from('map_checkpoints').select('id, label, display_order'),
     supabase.from('fragments').select('sequence, content'),
     supabase.from('challenge_attempts').select('id, points_awarded, challenge_id').eq('team_id', teamId),
+    supabase.from('penalties').select('points_deducted').eq('team_id', teamId),
   ]);
 
   if (assignmentsRes.error) return { success: false, error: assignmentsRes.error.message };
   const assignments = assignmentsRes.data;
+
+  const penaltyPoints = (penaltiesData || []).reduce((acc: number, p: any) => acc + (p.points_deducted || 0), 0);
 
   const currentCheckpointId = teamRow?.current_checkpoint_id ?? null;
   const seqByCp: Record<string, number> = {};
@@ -135,6 +139,7 @@ export async function getChallengeDetailsAction() {
     hasTeam: true,
     currentSequence: currentCheckpointId ? (seqByCp[currentCheckpointId] ?? null) : null,
     challenges: list,
+    penaltyPoints,
   };
 }
 
@@ -390,7 +395,9 @@ export async function getProgressDetailsAction() {
 
     const asgnRow = (assignments || []).find(a => a.checkpoint_id === activeCp.id && a.status !== 'SKIPPED');
     const isCpUnlocked = !!asgnRow;
-    const isCpCompleted = asgnRow?.status === 'SOLVED';
+    const isCpSolved = asgnRow?.status === 'SOLVED';
+    const isCpFailed = asgnRow?.status === 'FAILED';
+    const isCpFinished = isCpSolved || isCpFailed;
 
     timeline = [
       {
@@ -398,13 +405,13 @@ export async function getProgressDetailsAction() {
         label: 'CHECKPOINT DISCOVERED',
         description: `Located on campus map: ${activeCp.label}`,
         status: 'COMPLETED',
-        timestamp: activeEvent ? activeEvent.end_time : new Date().toISOString(),
+        timestamp: cpVerifiedAt || asgnRow?.assigned_at || new Date().toISOString(),
         iconName: 'map-pin'
       },
       {
         name: '02',
         label: 'PHYSICAL VERIFICATION',
-        description: isCpVerified ? 'Verified by event volunteer.' : `Stationed at ${activeCp.label}.`,
+        description: isCpVerified ? `Verified by event volunteer at ${activeCp.label}.` : `Stationed at ${activeCp.label}. Report to field marshal.`,
         status: isCpVerified ? 'COMPLETED' : 'PENDING',
         timestamp: cpVerifiedAt || null,
         iconName: 'shield'
@@ -419,25 +426,25 @@ export async function getProgressDetailsAction() {
       },
       {
         name: '04',
-        label: 'CHALLENGE SOLVED',
-        description: isCpCompleted ? 'Correct cipher submitted.' : 'Decrypt puzzle and submit flag.',
-        status: isCpCompleted ? 'COMPLETED' : (isCpUnlocked ? 'PENDING' : 'LOCKED'),
-        timestamp: isCpCompleted ? (asgnRow?.assigned_at || null) : null,
+        label: isCpFailed ? 'CHALLENGE ATTEMPTS EXHAUSTED' : 'CHALLENGE SOLVED',
+        description: isCpSolved ? 'Correct cipher submitted.' : isCpFailed ? '2 attempts exhausted (penalty applied).' : (isCpUnlocked ? 'Decrypt puzzle and submit flag.' : 'Locked until arrival verified.'),
+        status: isCpFinished ? 'COMPLETED' : (isCpUnlocked ? 'PENDING' : 'LOCKED'),
+        timestamp: isCpFinished ? (asgnRow?.assigned_at || null) : null,
         iconName: 'brain'
       },
       {
         name: '05',
         label: 'FRAGMENT REVEALED',
-        description: isCpCompleted ? 'Signal key unlocked.' : 'Reveals signal key on solve.',
-        status: isCpCompleted ? 'COMPLETED' : 'LOCKED',
-        timestamp: isCpCompleted ? (asgnRow?.assigned_at || null) : null,
+        description: isCpFinished ? 'Signal key unlocked.' : 'Reveals signal key on solve.',
+        status: isCpFinished ? 'COMPLETED' : 'LOCKED',
+        timestamp: isCpFinished ? (asgnRow?.assigned_at || null) : null,
         iconName: 'gem'
       },
       {
         name: '06',
         label: 'NEXT CHECKPOINT',
-        description: isCpCompleted ? 'Rerouted to next anomaly.' : 'Disperses to next waypoint.',
-        status: isCpCompleted ? 'COMPLETED' : 'PENDING',
+        description: isCpFinished ? 'Rerouted to next anomaly.' : 'Disperses to next waypoint.',
+        status: isCpFinished ? 'COMPLETED' : 'LOCKED',
         timestamp: null,
         iconName: 'lock'
       }
@@ -446,7 +453,6 @@ export async function getProgressDetailsAction() {
 
   // Check revealed fragments against team_fragments (keyed by fragment sequence)
   const teamFragmentKeys = new Set((teamFragmentsData || []).map((tf: any) => String(tf.fragment_key)));
-  const defaultFallbacks = ['https://', 'www.', 'redacted/', '????', '????', '????'];
 
   const fragments = Array.from({ length: 6 }).map((_, index) => {
     const sequenceNum = index + 1;
@@ -455,7 +461,7 @@ export async function getProgressDetailsAction() {
 
     return {
       sequence: sequenceNum,
-      content: revealed ? (frag?.content || defaultFallbacks[index]) : defaultFallbacks[index],
+      content: revealed ? (frag?.content || '') : '',
       revealed
     };
   });
@@ -475,8 +481,14 @@ export async function getProgressDetailsAction() {
       totalPoints: Math.max(0, totalEarnedPoints - penaltyPoints),
       points: Math.max(0, totalEarnedPoints - penaltyPoints),
       hintsUsed: 0,
-      currentStage: Math.min(6, challengesCompleted + 1)
+      currentStage: Math.min(6, Math.max(challengesCompleted, teamFragmentKeys.size) + 1)
     },
+    hasActiveChallenge: !!ongoingAssignment,
+    activeChallenge: ongoingAssignment ? {
+      id: ongoingAssignment.challenge_id,
+      checkpoint_id: ongoingAssignment.checkpoint_id,
+      status: ongoingAssignment.status
+    } : null,
     timeline,
     fragments,
     currentTargetCheckpoint: currentTargetCheckpoint ? {

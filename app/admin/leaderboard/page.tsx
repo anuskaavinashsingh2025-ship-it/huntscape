@@ -1,16 +1,16 @@
-import { Trophy, Crown, Shield, Gem } from 'lucide-react';
-import { createClient } from '@/lib/supabase/server';
+import { Crown, Shield, Gem } from 'lucide-react';
+import { createAdminClient } from '@/lib/supabase/admin';
 
 export const dynamic = 'force-dynamic';
 
 export default async function AdminLeaderboardPage() {
-  const supabase = await createClient();
+  const adminClient = createAdminClient();
 
   const [{ data: teams }, { data: attempts }, { data: penalties }, { data: fragments }] = await Promise.all([
-    supabase.from('teams').select('id, team_name, team_code'),
-    supabase.from('challenge_attempts').select('team_id, points_awarded'),
-    supabase.from('penalties').select('team_id, points_deducted'),
-    supabase.from('team_fragments').select('team_id'),
+    adminClient.from('teams').select('id, team_name, team_code'),
+    adminClient.from('challenge_attempts').select('team_id, points_awarded'),
+    adminClient.from('penalties').select('team_id, points_deducted'),
+    adminClient.from('team_fragments').select('team_id'),
   ]);
 
   const earned: Record<string, number> = {};
@@ -23,10 +23,10 @@ export default async function AdminLeaderboardPage() {
   const rows = (teams || [])
     .map((t: any) => ({
       ...t,
-      points: (earned[t.id] || 0) - (docked[t.id] || 0),
+      points: Math.max(0, (earned[t.id] || 0) - (docked[t.id] || 0)),
       fragments: frags[t.id] || 0,
     }))
-    .sort((a, b) => b.points - a.points || b.fragments - a.fragments);
+    .sort((a, b) => b.points - a.points || b.fragments - a.fragments || a.team_name.localeCompare(b.team_name));
 
   return (
     <div className="space-y-6">
@@ -69,7 +69,7 @@ export default async function AdminLeaderboardPage() {
                     </span>
                   </td>
                   <td className={`px-5 py-3 text-right font-black tabular-nums ${top4 ? 'text-amber-400' : 'text-gray-300'}`}>
-                    {t.points}
+                    {t.points} PTS
                   </td>
                 </tr>
               );
@@ -79,7 +79,7 @@ export default async function AdminLeaderboardPage() {
       </div>
 
       <p className="text-[11px] text-gray-600 flex items-center gap-1.5">
-        <Shield className="h-3.5 w-3.5" /> Admin view — full RLS access even when player leaderboard visibility is off.
+        <Shield className="h-3.5 w-3.5" /> Admin view — full access.
       </p>
     </div>
   );

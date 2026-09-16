@@ -1,16 +1,16 @@
-import { Trophy, Crown, Gem, Activity } from 'lucide-react';
-import { createClient } from '@/lib/supabase/server';
+import { Crown, Gem, Activity } from 'lucide-react';
+import { createAdminClient } from '@/lib/supabase/admin';
 
 export const dynamic = 'force-dynamic';
 
 export default async function PlayerLeaderboardPage() {
-  const supabase = await createClient();
+  const adminClient = createAdminClient();
 
   const [{ data: teams }, { data: attempts }, { data: penalties }, { data: fragments }] = await Promise.all([
-    supabase.from('teams').select('id, team_name, team_code'),
-    supabase.from('challenge_attempts').select('team_id, points_awarded'),
-    supabase.from('penalties').select('team_id, points_deducted'),
-    supabase.from('team_fragments').select('team_id'),
+    adminClient.from('teams').select('id, team_name, team_code'),
+    adminClient.from('challenge_attempts').select('team_id, points_awarded'),
+    adminClient.from('penalties').select('team_id, points_deducted'),
+    adminClient.from('team_fragments').select('team_id'),
   ]);
 
   const earned: Record<string, number> = {};
@@ -23,10 +23,10 @@ export default async function PlayerLeaderboardPage() {
   const rows = (teams || [])
     .map((t: any) => ({
       ...t,
-      points: (earned[t.id] || 0) - (docked[t.id] || 0),
+      points: Math.max(0, (earned[t.id] || 0) - (docked[t.id] || 0)),
       fragments: frags[t.id] || 0,
     }))
-    .sort((a, b) => b.points - a.points || b.fragments - a.fragments);
+    .sort((a, b) => b.points - a.points || b.fragments - a.fragments || a.team_name.localeCompare(b.team_name));
 
   return (
     <div className="space-y-6">
@@ -47,15 +47,24 @@ export default async function PlayerLeaderboardPage() {
           </thead>
           <tbody>
             {rows.length === 0 && (
-              <tr><td colSpan={4} className="px-5 py-10 text-center text-gray-600 text-xs font-mono">No teams registered yet.</td></tr>
+              <tr>
+                <td colSpan={4} className="px-5 py-10 text-center text-gray-600 text-xs font-mono">
+                  No teams registered yet.
+                </td>
+              </tr>
             )}
             {rows.map((t, i) => {
               const top4 = i < 4;
               return (
                 <tr key={t.id} className={`border-b border-gray-900/60 ${top4 ? 'bg-cyan-500/[0.04]' : ''}`}>
                   <td className="px-5 py-3">
-                    <span className={`inline-flex h-7 w-7 items-center justify-center rounded-lg text-xs font-black ${
-                      top4 ? 'bg-amber-500/15 border border-amber-500/40 text-amber-400' : 'bg-gray-900 border border-gray-800 text-gray-500'}`}>
+                    <span
+                      className={`inline-flex h-7 w-7 items-center justify-center rounded-lg text-xs font-black ${
+                        top4
+                          ? 'bg-amber-500/15 border border-amber-500/40 text-amber-400'
+                          : 'bg-gray-900 border border-gray-800 text-gray-500'
+                      }`}
+                    >
                       {i === 0 ? <Crown className="h-4 w-4" /> : i + 1}
                     </span>
                   </td>
@@ -69,7 +78,7 @@ export default async function PlayerLeaderboardPage() {
                     </span>
                   </td>
                   <td className={`px-5 py-3 text-right font-black tabular-nums ${top4 ? 'text-amber-400' : 'text-gray-300'}`}>
-                    {t.points}
+                    {t.points} PTS
                   </td>
                 </tr>
               );

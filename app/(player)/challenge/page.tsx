@@ -5,6 +5,7 @@ export default async function PlayerChallengePage() {
   const res = await getChallengeDetailsAction();
   const hasTeam = res.success ? (res.hasTeam ?? false) : false;
   const challenges = res.success ? (res.challenges || []) : [];
+  const penaltyPoints = res.success ? (res.penaltyPoints || 0) : 0;
 
   return (
     <div className="space-y-6">
@@ -16,6 +17,7 @@ export default async function PlayerChallengePage() {
       <ChallengeClient 
         hasTeam={hasTeam}
         initialChallenges={challenges}
+        penaltyPoints={penaltyPoints}
       />
     </div>
   );
