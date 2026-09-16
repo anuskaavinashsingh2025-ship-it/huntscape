@@ -52,6 +52,7 @@ interface ChallengeAssignment {
 interface ChallengeClientProps {
   hasTeam: boolean;
   initialChallenges: ChallengeAssignment[];
+  penaltyPoints?: number;
 }
 
 const TOTAL_STAGES = 6;
@@ -84,7 +85,7 @@ function getDisplayTitle(rawTitle?: string | null, stageNum?: number | null): st
   return rawTitle;
 }
 
-export default function ChallengeClient({ hasTeam, initialChallenges }: ChallengeClientProps) {
+export default function ChallengeClient({ hasTeam, initialChallenges, penaltyPoints = 0 }: ChallengeClientProps) {
   const router = useRouter();
 
   const [challenges, setChallenges] = useState<ChallengeAssignment[]>(initialChallenges);
@@ -184,9 +185,10 @@ const stages: Stage[] = Array.from({ length: TOTAL_STAGES }).map((_, i) => {
 });
 
   const solvedCount = stages.filter(s => s.kind === 'solved').length;
-  const totalPoints = stages
+  const totalEarnedPoints = stages
     .filter(s => s.kind === 'solved')
     .reduce((sum, s) => sum + (s.assignment?.pointsAwarded || 0), 0);
+  const netPoints = Math.max(0, totalEarnedPoints - penaltyPoints);
 
   const openedStage = stages.find(
     s => s.kind === 'active' && s.assignment?.id === openedAssignmentId
@@ -409,8 +411,8 @@ const stages: Stage[] = Array.from({ length: TOTAL_STAGES }).map((_, i) => {
           <span className="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[10px] font-black uppercase text-emerald-400">
             {solvedCount}/{TOTAL_STAGES} Solved
           </span>
-          <span className="px-2.5 py-1 rounded-lg bg-cyan-500/10 border border-cyan-500/20 text-[10px] font-black uppercase text-cyan">
-            {totalPoints} PTS
+          <span className="px-2.5 py-1 rounded-lg bg-cyan-500/10 border border-cyan-500/20 text-[10px] font-black uppercase text-cyan font-mono">
+            {netPoints} PTS
           </span>
         </div>
       </div>
@@ -488,15 +490,15 @@ const stages: Stage[] = Array.from({ length: TOTAL_STAGES }).map((_, i) => {
                   </div>
                   <div className="min-w-0">
                     <span className="text-[9px] font-mono text-gray-500 uppercase tracking-widest block">
-                      Stage #0{stage.stageNum}
+                      Stage #0{stage.stageNum} · 2/2 Attempts Used
                     </span>
                     <h3 className="text-xs font-bold text-white uppercase tracking-wide truncate">
-                      Terminal Deactivated
+                      Terminal Failed
                     </h3>
                   </div>
                 </div>
                 <span className="shrink-0 px-2.5 py-1 rounded-full bg-red-500/15 border border-red-500/30 text-[9px] font-black uppercase text-red-400">
-                  Locked
+                  -50 PTS Penalty
                 </span>
               </div>
             );

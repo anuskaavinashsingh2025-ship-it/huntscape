@@ -9,6 +9,8 @@ export default async function PlayerProgressPage() {
   const fragments = res.success ? (res.fragments || []) : [];
   const eventName = res.success ? (res.eventName || 'HUNTSCAPE 2026') : 'HUNTSCAPE 2026';
   const endTimeISO = res.success ? (res.endTimeISO || null) : null;
+  const hasActiveChallenge = res.success ? (res.hasActiveChallenge ?? false) : false;
+  const currentTargetCheckpoint = res.success ? (res.currentTargetCheckpoint || null) : null;
 
   return (
     <div className="space-y-6">
@@ -19,6 +21,8 @@ export default async function PlayerProgressPage() {
         fragments={fragments}
         eventName={eventName}
         endTimeISO={endTimeISO}
+        hasActiveChallenge={hasActiveChallenge}
+        currentTargetCheckpoint={currentTargetCheckpoint}
       />
     </div>
   );
