@@ -13,6 +13,7 @@ interface Checkpoint {
   longitude: number;
   distortion_description?: string;
   verified?: boolean;
+  failed?: boolean;
   isCurrentTarget?: boolean;
 }
 
@@ -78,7 +79,22 @@ export default function CampusMap({ checkpoints }: CampusMapProps) {
   }, []);
 
   // Glowing Cyberpunk custom icons using Leaflet divIcon
-  const getMarkerIcon = (verified: boolean, isCurrentTarget: boolean) => {
+  const getMarkerIcon = (verified: boolean, isCurrentTarget: boolean, failed: boolean) => {
+    // Failed takes priority: a failed checkpoint was verified, but must read RED.
+    if (failed) {
+      return L.divIcon({
+        className: 'custom-cyber-marker',
+        html: `
+          <div class="relative flex items-center justify-center h-8 w-8">
+            <div class="relative h-4.5 w-4.5 rounded-full border-2 border-red-300 bg-red-500 shadow-[0_0_14px_rgba(239,68,68,0.9)]"></div>
+          </div>
+        `,
+        iconSize: [32, 32],
+        iconAnchor: [16, 16],
+        popupAnchor: [0, -10]
+      });
+    }
+
     if (verified) {
       return L.divIcon({
         className: 'custom-cyber-marker',
@@ -153,7 +169,7 @@ export default function CampusMap({ checkpoints }: CampusMapProps) {
           <Marker
             key={checkpoint.id}
             position={[checkpoint.latitude, checkpoint.longitude]}
-            icon={getMarkerIcon(!!checkpoint.verified, !!checkpoint.isCurrentTarget)}
+            icon={getMarkerIcon(!!checkpoint.verified, !!checkpoint.isCurrentTarget, !!checkpoint.failed)}
           >
             <Popup className="cyber-leaflet-popup">
               <div className="space-y-1.5 p-1 font-sans text-xs bg-slate-950 text-gray-200 min-w-[170px]">
@@ -162,13 +178,15 @@ export default function CampusMap({ checkpoints }: CampusMapProps) {
                     {checkpoint.label}
                   </span>
                   <span className={`px-1.5 py-0.5 rounded text-[8px] font-black uppercase ${
-                    checkpoint.verified 
-                      ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30' 
+                    checkpoint.failed
+                      ? 'bg-red-500/15 text-red-400 border border-red-500/30'
+                      : checkpoint.verified
+                      ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
                       : checkpoint.isCurrentTarget
                       ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 animate-pulse'
                       : 'bg-gray-900 text-gray-400 border border-gray-800'
                   }`}>
-                    {checkpoint.verified ? 'Verified' : checkpoint.isCurrentTarget ? 'Active Target' : 'Investigate'}
+                    {checkpoint.failed ? 'Failed' : checkpoint.verified ? 'Verified' : checkpoint.isCurrentTarget ? 'Active Target' : 'Investigate'}
                   </span>
                 </div>
 
@@ -203,6 +221,10 @@ export default function CampusMap({ checkpoints }: CampusMapProps) {
         <div className="flex items-center gap-2">
           <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 shadow-[0_0_8px_#10b981]" />
           <span>Verified Arrival</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="h-2.5 w-2.5 rounded-full bg-red-500 shadow-[0_0_8px_#ef4444]" />
+          <span>Failed Checkpoint</span>
         </div>
       </div>
     </div>

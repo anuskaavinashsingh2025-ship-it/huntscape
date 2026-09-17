@@ -23,7 +23,7 @@ export default async function PlayerLeaderboardPage() {
   const rows = (teams || [])
     .map((t: any) => ({
       ...t,
-      points: Math.max(0, (earned[t.id] || 0) - (docked[t.id] || 0)),
+      points: (earned[t.id] || 0) - (docked[t.id] || 0),
       fragments: frags[t.id] || 0,
     }))
     .sort((a, b) => b.points - a.points || b.fragments - a.fragments || a.team_name.localeCompare(b.team_name));

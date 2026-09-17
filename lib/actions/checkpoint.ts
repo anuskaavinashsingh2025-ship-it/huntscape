@@ -277,22 +277,37 @@ export async function getPlayerCheckpointsAction() {
   let verifications: any[] = [];
   let currentCheckpointId: string | null = null;
 
+  let failedCheckpointIds = new Set<string>();
+
   if (teamId) {
     // Seed initial random route if team has no target yet (idempotent, safe)
     await supabase.rpc('seed_team_route', { p_team_id: teamId });
 
-    const [{ data: teamRow }, { data: verifData }] = await Promise.all([
+    const [{ data: teamRow }, { data: verifData }, { data: assignmentData }] = await Promise.all([
       supabase.from('teams').select('current_checkpoint_id').eq('id', teamId).maybeSingle(),
       supabase.from('team_checkpoint_verifications').select('checkpoint_id').eq('team_id', teamId),
+      // Authoritative failed state: a checkpoint is FAILED for this team when its
+      // assignment status is FAILED. Derived from the DB so it survives refresh.
+      supabase
+        .from('challenge_assignments')
+        .select('checkpoint_id, status')
+        .eq('team_id', teamId)
+        .eq('status', 'FAILED'),
     ]);
 
     currentCheckpointId = teamRow?.current_checkpoint_id || null;
     verifications = verifData || [];
+    failedCheckpointIds = new Set(
+      (assignmentData || [])
+        .map((a: any) => a.checkpoint_id)
+        .filter((id: string | null): id is string => !!id)
+    );
   }
 
-  // 3. Map checkpoints with verified and currentTarget status
+  // 3. Map checkpoints with verified, failed, and currentTarget status
   const mappedCheckpoints = checkpoints.map((c: any) => {
     const isVerified = verifications.some((v: any) => v.checkpoint_id === c.id);
+    const isFailed = failedCheckpointIds.has(c.id);
     const isCurrentTarget = c.id === currentCheckpointId;
     return {
       id: c.id,
@@ -302,6 +317,7 @@ export async function getPlayerCheckpointsAction() {
       distortion_description: c.distortion_description,
       display_order: c.display_order,
       verified: isVerified,
+      failed: isFailed,
       isCurrentTarget
     };
   });

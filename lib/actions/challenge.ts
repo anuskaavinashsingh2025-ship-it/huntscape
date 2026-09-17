@@ -143,7 +143,75 @@ export async function getChallengeDetailsAction() {
   };
 }
 
-// 2. SUBMIT CHALLENGE ANSWER (Enforces max 2 attempts per challenge, auto-fails on 2nd wrong attempt)
+// Authoritative per-challenge attempt limit. Keep in sync with the DB RPC
+// (supabase/migrations/20260917_max_attempts_5.sql) and the ChallengeClient UI.
+const MAX_ATTEMPTS = 5;
+
+// Atomically drive the checkpoint to FAILED exactly once, even when several
+// teammates submit the final wrong answer at the same moment. The conditional
+// UPDATE (status must still be active) is a single-winner compare-and-swap: only
+// the request that flips the row gets it back; concurrent callers get [] and do
+// nothing, so the penalty / fragment / route-advance happen exactly once. This
+// guards the "two players both fail → checkpoint stuck ACTIVE" race at the
+// trusted server layer (belt-and-suspenders alongside the FOR UPDATE in the RPC).
+// Returns the penalty applied, or null if this caller was not the winner.
+async function autoFailCheckpoint(
+  adminClient: ReturnType<typeof createAdminClient>,
+  teamId: string,
+  challengeId: string
+): Promise<number | null> {
+  const { data: won } = await adminClient
+    .from('challenge_assignments')
+    .update({ status: 'FAILED' })
+    .eq('team_id', teamId)
+    .eq('challenge_id', challengeId)
+    .in('status', ['UNLOCKED', 'IN_PROGRESS'])
+    .select('id, checkpoint_id');
+
+  // Not the winner (another teammate's request already failed it) → no-op.
+  if (!won || won.length === 0) return null;
+
+  const checkpointId = won[0].checkpoint_id as string | null;
+
+  let penaltyPts = 50;
+  const [{ data: teamRow }, { data: cp }] = await Promise.all([
+    adminClient.from('teams').select('event_id').eq('id', teamId).maybeSingle(),
+    checkpointId
+      ? adminClient.from('map_checkpoints').select('display_order').eq('id', checkpointId).maybeSingle()
+      : Promise.resolve({ data: null }),
+  ]);
+
+  if (teamRow?.event_id) {
+    const { data: ec } = await adminClient
+      .from('event_config')
+      .select('fail_penalty')
+      .eq('event_id', teamRow.event_id)
+      .maybeSingle();
+    if (ec?.fail_penalty != null) penaltyPts = ec.fail_penalty;
+  }
+
+  // Grant the fragment so the team can still progress (idempotent).
+  if (cp?.display_order != null) {
+    await adminClient
+      .from('team_fragments')
+      .upsert(
+        { team_id: teamId, fragment_key: String(cp.display_order) },
+        { onConflict: 'team_id, fragment_key' }
+      );
+  }
+
+  await adminClient.from('penalties').insert({
+    team_id: teamId,
+    reason: `Challenge failed (${MAX_ATTEMPTS} attempts exhausted)`,
+    points_deducted: penaltyPts,
+  });
+
+  await adminClient.rpc('advance_team_route', { p_team_id: teamId });
+
+  return penaltyPts;
+}
+
+// 2. SUBMIT CHALLENGE ANSWER (Enforces max 5 attempts per challenge, auto-fails on 5th wrong attempt)
 export async function submitChallengeAnswerAction(challengeId: string, answer: string) {
   if (!challengeId || !answer || answer.trim().length === 0) {
     return { success: false, error: 'Answer submission is blank.' };
@@ -159,41 +227,6 @@ export async function submitChallengeAnswerAction(challengeId: string, answer: s
 
   const adminClient = createAdminClient();
 
-  // 1. Guard against submissions if 2 attempts already exhausted for this challenge
-  const { count: priorAttempts } = await adminClient
-    .from('challenge_attempts')
-    .select('*', { count: 'exact', head: true })
-    .eq('team_id', teamId)
-    .eq('challenge_id', challengeId);
-
-  if ((priorAttempts || 0) >= 2) {
-    return {
-      success: false,
-      error: 'Maximum attempts (2) already exhausted for this challenge.',
-      autoFailed: true,
-      attemptsUsed: 2,
-      maxAttempts: 2,
-      attemptsRemaining: 0
-    };
-  }
-
-  // 2. Execute challenge submission
-  const { data: result, error: rpcError } = await supabase.rpc('submit_challenge_answer', {
-    p_challenge_id: challengeId,
-    p_submitted_answer: cleanAnswer
-  });
-
-  if (rpcError) {
-    return { success: false, error: rpcError.message };
-  }
-
-  if (!result || !result.success) {
-    return { success: false, error: 'Challenge submission failed.' };
-  }
-
-  const isCorrect = result.is_correct;
-  const currentAttempts = (priorAttempts || 0) + 1;
-
   const revalidateAll = () => {
     revalidatePath('/dashboard');
     revalidatePath('/progress');
@@ -206,98 +239,101 @@ export async function submitChallengeAnswerAction(challengeId: string, answer: s
     revalidatePath('/', 'layout');
   };
 
-  // Case A: Correct answer solved!
-  if (isCorrect) {
+  const staleResponse = () => {
+    // The team already moved past this question (a teammate solved/failed it, or
+    // attempts are spent). Tell the client to refresh to the current team state.
+    revalidateAll();
+    return {
+      success: false,
+      error: 'This challenge is no longer active — your team has already solved it, failed it, or used all attempts. Refreshing…',
+      autoFailed: true,
+      attemptsUsed: MAX_ATTEMPTS,
+      maxAttempts: MAX_ATTEMPTS,
+      attemptsRemaining: 0,
+    };
+  };
+
+  // Execute the submission. The RPC is the single scoring authority: it records
+  // the attempt, decides correctness, and (once the atomic migration is applied)
+  // serializes concurrent submissions with FOR UPDATE and rejects stale ones.
+  const { data: result, error: rpcError } = await supabase.rpc('submit_challenge_answer', {
+    p_challenge_id: challengeId,
+    p_submitted_answer: cleanAnswer,
+  });
+
+  if (rpcError) {
+    const m = rpcError.message || '';
+    // RPC guards: already solved/failed, not active, or attempt cap reached.
+    if (/not active|already used|maximum attempts|not assigned/i.test(m)) {
+      return staleResponse();
+    }
+    return { success: false, error: m || 'Challenge submission failed.' };
+  }
+
+  if (!result || !result.success) {
+    return { success: false, error: 'Challenge submission failed.' };
+  }
+
+  // Authoritative committed attempt count AFTER this submission. Using the real
+  // post-insert count (not a pre-read) is what makes the cap correct when
+  // teammates submit concurrently.
+  const { count: committed } = await adminClient
+    .from('challenge_attempts')
+    .select('*', { count: 'exact', head: true })
+    .eq('team_id', teamId)
+    .eq('challenge_id', challengeId);
+  const attemptsUsed = committed || 0;
+
+  // Case A: correct — the RPC already recorded points, revealed the fragment and
+  // advanced the route (atomically & once under the migration).
+  if (result.is_correct) {
     revalidateAll();
     return {
       success: true,
       message: 'Challenge successfully solved! Data fragment decrypted.',
-      attemptsUsed: currentAttempts,
-      maxAttempts: 2
+      attemptsUsed,
+      maxAttempts: MAX_ATTEMPTS,
     };
   }
 
-  // Case B: 1st incorrect attempt (1 attempt remaining)
-  if (currentAttempts < 2) {
+  // Case B: the RPC already auto-failed this checkpoint (attempt cap or reroll
+  // exhaustion enforced inside the transaction) — relay without re-applying.
+  if (result.auto_failed) {
+    revalidateAll();
     return {
       success: false,
-      error: 'Incorrect answer. 1 attempt remaining!',
-      attemptsUsed: 1,
-      maxAttempts: 2,
-      attemptsRemaining: 1
+      error: `${MAX_ATTEMPTS} attempts exhausted. Challenge failed (-${result.penalty ?? 50} pts penalty). Signal key granted & rerouted to next waypoint.`,
+      autoFailed: true,
+      attemptsUsed: MAX_ATTEMPTS,
+      maxAttempts: MAX_ATTEMPTS,
+      attemptsRemaining: 0,
     };
   }
 
-  // Case C: 2nd incorrect attempt (Max 2 attempts exhausted) → Auto-fail checkpoint, assign penalty, grant fragment & advance route
-  const { data: asgn } = await adminClient
-    .from('challenge_assignments')
-    .select('id, checkpoint_id, status')
-    .eq('team_id', teamId)
-    .eq('challenge_id', challengeId)
-    .order('assigned_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  let penaltyPts = 50;
-  if (asgn && asgn.status !== 'FAILED') {
-    // Mark status as FAILED
-    await adminClient
-      .from('challenge_assignments')
-      .update({ status: 'FAILED' })
-      .eq('id', asgn.id);
-
-    // Grant fragment for this sequence so the team can progress
-    const { data: cp } = await adminClient
-      .from('map_checkpoints')
-      .select('display_order')
-      .eq('id', asgn.checkpoint_id)
-      .maybeSingle();
-
-    if (cp?.display_order) {
-      await adminClient
-        .from('team_fragments')
-        .upsert(
-          { team_id: teamId, fragment_key: String(cp.display_order) },
-          { onConflict: 'team_id, fragment_key' }
-        );
-    }
-
-    // Resolve penalty from event_config (default 50 pts)
-    const { data: teamRow } = await adminClient
-      .from('teams')
-      .select('event_id')
-      .eq('id', teamId)
-      .maybeSingle();
-
-    if (teamRow?.event_id) {
-      const { data: ec } = await adminClient
-        .from('event_config')
-        .select('fail_penalty')
-        .eq('event_id', teamRow.event_id)
-        .maybeSingle();
-      if (ec?.fail_penalty != null) penaltyPts = ec.fail_penalty;
-    }
-
-    // Insert penalty deduction
-    await adminClient.from('penalties').insert({
-      team_id: teamId,
-      reason: 'Challenge failed (2 attempts exhausted)',
-      points_deducted: penaltyPts,
-    });
-
-    // Advance route to next checkpoint
-    await adminClient.rpc('advance_team_route', { p_team_id: teamId });
+  // Case C: wrong and the cap has now been reached (either the RPC lacks the
+  // atomic cap yet, or two teammates each landed a final wrong answer). Drive the
+  // terminal transition exactly once via the atomic single-winner helper.
+  if (attemptsUsed >= MAX_ATTEMPTS) {
+    const penaltyPts = await autoFailCheckpoint(adminClient, teamId, challengeId);
+    revalidateAll();
+    return {
+      success: false,
+      error: `${MAX_ATTEMPTS} attempts exhausted. Challenge failed (-${penaltyPts ?? 50} pts penalty). Signal key granted & rerouted to next waypoint.`,
+      autoFailed: true,
+      attemptsUsed: MAX_ATTEMPTS,
+      maxAttempts: MAX_ATTEMPTS,
+      attemptsRemaining: 0,
+    };
   }
 
-  revalidateAll();
-
+  // Case D: wrong with attempts still remaining.
+  const attemptsRemaining = MAX_ATTEMPTS - attemptsUsed;
   return {
     success: false,
-    error: `2 attempts exhausted. Challenge failed (-${penaltyPts} pts penalty). Signal key granted & rerouted to next waypoint.`,
-    autoFailed: true,
-    attemptsUsed: 2,
-    maxAttempts: 2,
-    attemptsRemaining: 0
+    error: `Incorrect answer. ${attemptsRemaining} attempt${attemptsRemaining === 1 ? '' : 's'} remaining!`,
+    attemptsUsed,
+    maxAttempts: MAX_ATTEMPTS,
+    attemptsRemaining,
   };
 }
 
@@ -427,7 +463,7 @@ export async function getProgressDetailsAction() {
       {
         name: '04',
         label: isCpFailed ? 'CHALLENGE ATTEMPTS EXHAUSTED' : 'CHALLENGE SOLVED',
-        description: isCpSolved ? 'Correct cipher submitted.' : isCpFailed ? '2 attempts exhausted (penalty applied).' : (isCpUnlocked ? 'Decrypt puzzle and submit flag.' : 'Locked until arrival verified.'),
+        description: isCpSolved ? 'Correct cipher submitted.' : isCpFailed ? `${MAX_ATTEMPTS} attempts exhausted (penalty applied).` : (isCpUnlocked ? 'Decrypt puzzle and submit flag.' : 'Locked until arrival verified.'),
         status: isCpFinished ? 'COMPLETED' : (isCpUnlocked ? 'PENDING' : 'LOCKED'),
         timestamp: isCpFinished ? (asgnRow?.assigned_at || null) : null,
         iconName: 'brain'
@@ -478,8 +514,8 @@ export async function getProgressDetailsAction() {
       challengesCompleted,
       fragmentsRevealed: teamFragmentKeys.size,
       penaltyPoints,
-      totalPoints: Math.max(0, totalEarnedPoints - penaltyPoints),
-      points: Math.max(0, totalEarnedPoints - penaltyPoints),
+      totalPoints: totalEarnedPoints - penaltyPoints,
+      points: totalEarnedPoints - penaltyPoints,
       hintsUsed: 0,
       currentStage: Math.min(6, Math.max(challengesCompleted, teamFragmentKeys.size) + 1)
     },
