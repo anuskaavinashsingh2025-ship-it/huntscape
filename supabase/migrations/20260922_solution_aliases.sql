@@ -37,16 +37,10 @@ UPDATE public.challenge_solutions cs
  WHERE cs.challenge_id = v.challenge_id;
 
 -- ------------------------------------------------------------------
--- Morse #15: user asked to drop the "NON" prefix from BOTH the puzzle text and
--- the accepted answer. Question text changes are usually out of scope, but this
--- one was explicitly requested. Old morse = "NON CORPORATE CRIMINALS", new
--- morse = "CORPORATE CRIMINAL". This changes public.challenges.description --
--- no other column and no other row is touched.
+-- Morse #15: drop the "NON" prefix from the puzzle text. The morse now decodes
+-- to "CORPORATE CRIMINAL" -- that is the clue, not the answer; the accepted
+-- answer stays "Sarkar" (the movie). Only the description changes.
 -- ------------------------------------------------------------------
 UPDATE public.challenges
    SET description = '-.-. --- .-. .--. --- .-. .- - . / -.-. .-. .. -- .. -. .- .-..'
  WHERE id = 'a3635a48-e8fe-441f-9c14-06a8d6adb4aa';
-
-UPDATE public.challenge_solutions
-   SET correct_answer = 'Corporate Criminal'
- WHERE challenge_id = 'a3635a48-e8fe-441f-9c14-06a8d6adb4aa';
