@@ -18,6 +18,7 @@ import {
   Mail
 } from 'lucide-react';
 import { leaveTeamAction } from '@/lib/actions/team';
+import { MAX_TEAM_SIZE } from '@/lib/team';
 import Link from 'next/link';
 
 interface TeamDashboardClientProps {
@@ -109,8 +110,8 @@ export default function TeamDashboardClient({ initialData }: TeamDashboardClient
     window.open(`mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`, '_blank');
   };
 
-  // Render empty slots for team formation (up to 4 members)
-  const maxSlots = 4;
+  // Render empty slots for team formation (authoritative cap = MAX_TEAM_SIZE).
+  const maxSlots = MAX_TEAM_SIZE;
   const emptySlotsCount = Math.max(0, maxSlots - members.length);
   const emptySlots = Array.from({ length: emptySlotsCount });
 
@@ -171,11 +172,11 @@ export default function TeamDashboardClient({ initialData }: TeamDashboardClient
             <div>
               {team?.status === 'READY' ? (
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-green-500/10 border border-green-500/30 px-3 py-1 text-xs font-black uppercase tracking-wider text-green-400">
-                  <Sparkles className="h-3.5 w-3.5" /> READY ({members.length} / 4)
+                  <Sparkles className="h-3.5 w-3.5" /> READY ({members.length} / {MAX_TEAM_SIZE})
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/10 border border-amber-500/30 px-3 py-1 text-xs font-black uppercase tracking-wider text-amber-400">
-                  <AlertTriangle className="h-3.5 w-3.5" /> FORMING ({members.length} / 4)
+                  <AlertTriangle className="h-3.5 w-3.5" /> FORMING ({members.length} / {MAX_TEAM_SIZE})
                 </span>
               )}
             </div>
@@ -239,7 +240,7 @@ export default function TeamDashboardClient({ initialData }: TeamDashboardClient
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-300 leading-relaxed flex items-start gap-2.5">
               <AlertTriangle className="h-5 w-5 shrink-0 text-amber-400 mt-0.5" />
               <div>
-                Your squad is currently in the <strong>FORMING (1 / 4)</strong> state. 
+                Your squad is currently in the <strong>FORMING ({members.length} / {MAX_TEAM_SIZE})</strong> state.
                 A minimum of 2 members is required before physical checkpoint arrivals can be verified by event organizers. 
                 Share your Team Code below to enlist teammates.
               </div>
