@@ -1,5 +1,6 @@
 import { getTeamDetailsAction } from '@/lib/actions/team';
 import { getProgressDetailsAction } from '@/lib/actions/challenge';
+import { MAX_TEAM_SIZE } from '@/lib/team';
 import Link from 'next/link';
 import { 
   Users, 
@@ -121,7 +122,7 @@ export default async function PlayerDashboard() {
                   <h2 className="text-xl font-black text-white uppercase tracking-wider">Create New Squad</h2>
                 </div>
                 <p className="text-xs text-gray-400 leading-relaxed">
-                  Register as squad leader. You will receive a unique 4-character invite code to recruit up to 4 operatives for the campus hunt.
+                  Register as squad leader. You will receive a unique 4-character invite code to recruit up to {MAX_TEAM_SIZE - 1} operatives for the campus hunt.
                 </p>
               </div>
 
@@ -300,7 +301,7 @@ export default async function PlayerDashboard() {
                     <span className="text-[9px] font-bold uppercase tracking-wider group-hover:text-cyan transition-colors">Teammates</span>
                     <Users className="h-4 w-4 text-cyan" />
                   </div>
-                  <div className="text-2xl font-black text-white">{members.length || 0} / 4</div>
+                  <div className="text-2xl font-black text-white">{members.length || 0} / {MAX_TEAM_SIZE}</div>
                   <p className="text-[9px] text-gray-650 mt-1">Squad member slot quota</p>
                 </Link>
 

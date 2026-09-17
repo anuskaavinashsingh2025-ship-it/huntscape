@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from 'react';
 import Link from 'next/link';
+import { MAX_TEAM_SIZE } from '@/lib/team';
 import { 
   Users, 
   Search, 
@@ -284,7 +285,7 @@ export default function AdminTeamsClient({ initialTeams }: AdminTeamsClientProps
                   <div className="space-y-2">
                     <div className="flex items-center justify-between text-[10px] text-gray-500 font-mono">
                       <span>OPERATIVES</span>
-                      <span className="font-bold text-gray-400">{memberCount} / 4</span>
+                      <span className="font-bold text-gray-400">{memberCount} / {MAX_TEAM_SIZE}</span>
                     </div>
                     <div className="space-y-1.5">
                       {members.map((member) => {

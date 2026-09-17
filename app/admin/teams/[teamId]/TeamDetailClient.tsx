@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { verifyTeamCheckpointAction, getTeamCheckpointStatusAction } from '@/lib/actions/checkpoint';
 import { adminUpdateTeamStatusAction, adminDisbandTeamAction } from '@/lib/actions/team';
+import { MAX_TEAM_SIZE } from '@/lib/team';
 import { createClient } from '@/lib/supabase/client';
 
 interface Challenge {
@@ -401,7 +402,7 @@ export default function TeamDetailClient({
           <div className="flex items-center justify-between text-xs text-gray-400">
             <span className="font-bold uppercase tracking-wider flex items-center gap-1.5">
               <Users className="h-3.5 w-3.5 text-purple-400" />
-              Verified Operatives ({members.length} / 4)
+              Verified Operatives ({members.length} / {MAX_TEAM_SIZE})
             </span>
           </div>
 

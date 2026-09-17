@@ -140,7 +140,7 @@ export default function JoinTeamFormClient({
           </div>
 
           <div className="rounded-2xl border border-gray-800 bg-gray-950/60 p-4 text-xs font-semibold text-gray-300">
-            Current squad size: <span className="text-white font-bold">{teamDetails ? teamDetails.member_count + 1 : 2} / 4 Members</span>
+            Current squad size: <span className="text-white font-bold">{teamDetails ? teamDetails.member_count + 1 : 2} / {teamDetails?.max_size ?? 5} Members</span>
           </div>
 
           {/* Team Ready Alert Banner */}
@@ -419,12 +419,12 @@ export default function JoinTeamFormClient({
             <button
               type="button"
               onClick={handleJoinSubmit}
-              disabled={isLoading || (teamDetails && teamDetails.member_count >= 4)}
+              disabled={isLoading || (teamDetails && teamDetails.member_count >= (teamDetails.max_size ?? 5))}
               className="btn-cyber-solid-magenta flex-1 rounded-xl py-3.5 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
             >
               {isLoading ? (
                 <span className="animate-pulse">Enrolling user...</span>
-              ) : teamDetails && teamDetails.member_count >= 4 ? (
+              ) : teamDetails && teamDetails.member_count >= (teamDetails.max_size ?? 5) ? (
                 'Team is Full'
               ) : (
                 <>

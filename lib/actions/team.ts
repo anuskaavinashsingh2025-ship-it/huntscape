@@ -5,6 +5,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { getOrCreateUserProfile } from '@/lib/supabase/profile';
 import { logAdminAction } from './audit';
 import { revalidatePath } from 'next/cache';
+import { MAX_TEAM_SIZE } from '@/lib/team';
 
 function generateTeamCode(): string {
   const chars = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -197,10 +198,9 @@ export async function joinTeamAction(teamCode: string) {
     });
 
   if (joinError) {
-    const errorMsg = joinError.message.includes('Team is full')
-      ? 'Team is full. Maximum team size is 4.'
-      : joinError.message;
-    return { success: false, error: errorMsg };
+    // Relay the trigger's authoritative message verbatim; it already carries
+    // the resolved max size ("Team is full. Maximum team size is N.").
+    return { success: false, error: joinError.message };
   }
 
   // 4. Update team status if size >= 2
@@ -431,7 +431,7 @@ export async function getTeamByCodeAction(teamCode: string) {
       team_name: team.team_name,
       team_code: team.team_code,
       member_count: Number(team.member_count),
-      max_size: 4
+      max_size: MAX_TEAM_SIZE
     }
   };
 }
