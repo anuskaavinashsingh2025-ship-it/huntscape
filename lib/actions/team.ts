@@ -345,6 +345,18 @@ export async function leaveTeamAction() {
     if (teamDeleteError) {
       return { success: false, error: `Failed to disband squad from database: ${teamDeleteError.message}` };
     }
+
+    // Traceability: a leader disbanding via the player UI cascade-deletes the
+    // whole team. Record who did it and when so team disappearances are always
+    // attributable (previously this path left no audit trail). Best-effort:
+    // never fail the operation on a logging error.
+    await adminClient.from('audit_logs').insert({
+      admin_user_id: userId,
+      action: 'DISBAND_TEAM',
+      target_type: 'teams',
+      target_id: teamId,
+      metadata: { via: 'leader_leave' },
+    });
   } else {
     // Regular squad member leaves
     const { error: leaveError } = await adminClient
@@ -366,6 +378,15 @@ export async function leaveTeamAction() {
     if ((remainingMembers?.length || 0) < 2) {
       await adminClient.from('teams').update({ status: 'REGISTERED' }).eq('id', teamId);
     }
+
+    // Traceability for a non-leader leaving (team is NOT deleted here).
+    await adminClient.from('audit_logs').insert({
+      admin_user_id: userId,
+      action: 'LEAVE_TEAM',
+      target_type: 'team_members',
+      target_id: teamId,
+      metadata: { via: 'member_leave' },
+    });
   }
 
   // Invalidate Next.js cache so all pages update immediately

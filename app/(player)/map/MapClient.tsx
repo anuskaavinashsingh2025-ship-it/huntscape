@@ -14,6 +14,7 @@ interface Checkpoint {
   longitude: number;
   distortion_description?: string;
   verified?: boolean;
+  failed?: boolean;
   isCurrentTarget?: boolean;
 }
 
@@ -37,6 +38,13 @@ export default function MapClient({ checkpoints: initialCheckpoints, currentTarg
     // Skip realtime in demo mode
     if (!supabaseUrl) return;
 
+    const refresh = async () => {
+      const res = await getPlayerCheckpointsAction();
+      if (res.success) {
+        setCheckpoints(res.checkpoints || []);
+      }
+    };
+
     // Subscribe to team_checkpoint_verifications changes
     const verificationsSubscription = supabase
       .channel('player-verifications')
@@ -47,18 +55,28 @@ export default function MapClient({ checkpoints: initialCheckpoints, currentTarg
           schema: 'public',
           table: 'team_checkpoint_verifications'
         },
-        async () => {
-          // Refresh checkpoints when verification changes
-          const res = await getPlayerCheckpointsAction();
-          if (res.success) {
-            setCheckpoints(res.checkpoints || []);
-          }
-        }
+        refresh
+      )
+      .subscribe();
+
+    // Subscribe to challenge_assignments changes so a checkpoint that becomes
+    // FAILED (or SOLVED) recolours live without needing a manual refresh.
+    const assignmentsSubscription = supabase
+      .channel('player-map-assignments')
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'challenge_assignments'
+        },
+        refresh
       )
       .subscribe();
 
     return () => {
       verificationsSubscription.unsubscribe();
+      assignmentsSubscription.unsubscribe();
     };
   }, []);
 

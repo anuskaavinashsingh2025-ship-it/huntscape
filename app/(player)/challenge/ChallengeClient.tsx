@@ -56,6 +56,9 @@ interface ChallengeClientProps {
 }
 
 const TOTAL_STAGES = 6;
+// Max answer attempts per challenge before the checkpoint auto-fails.
+// Keep in sync with submitChallengeAnswerAction (MAX_ATTEMPTS) and the DB RPC.
+const TOTAL_ATTEMPTS = 5;
 
 type StageKind = 'solved' | 'active' | 'failed' | 'locked';
 
@@ -225,7 +228,7 @@ const stages: Stage[] = Array.from({ length: TOTAL_STAGES }).map((_, i) => {
     try {
       const res = await submitChallengeAnswerAction(challengeId, answer);
       if (res.success) {
-        setSuccessMessage(res.message || 'Challenge solved successfully!');
+        setSuccessMessage(('message' in res && res.message) ? res.message : 'Challenge solved successfully!');
         setAnswer('');
         router.refresh();
         setTimeout(() => {
@@ -286,14 +289,14 @@ const stages: Stage[] = Array.from({ length: TOTAL_STAGES }).map((_, i) => {
 
             <div className="flex items-center gap-2 shrink-0 flex-wrap">
               <span className={`px-2.5 py-0.5 rounded-full border text-[10px] font-black uppercase flex items-center gap-1 font-mono ${
-                (asgn.attemptsUsed || 0) === 0
+                Math.max(0, TOTAL_ATTEMPTS - (asgn.attemptsUsed || 0)) >= 3
                   ? 'bg-cyan-500/15 border-cyan-500/30 text-cyan'
-                  : (asgn.attemptsUsed || 0) === 1
+                  : Math.max(0, TOTAL_ATTEMPTS - (asgn.attemptsUsed || 0)) >= 1
                     ? 'bg-amber-500/15 border-amber-500/40 text-amber-400 animate-pulse'
                     : 'bg-red-500/15 border-red-500/40 text-red-400'
               }`}>
                 <ShieldAlert className="h-3.5 w-3.5" />
-                {Math.max(0, 2 - (asgn.attemptsUsed || 0))} {Math.max(0, 2 - (asgn.attemptsUsed || 0)) === 1 ? 'ATTEMPT' : 'ATTEMPTS'} LEFT
+                {Math.max(0, TOTAL_ATTEMPTS - (asgn.attemptsUsed || 0))} {Math.max(0, TOTAL_ATTEMPTS - (asgn.attemptsUsed || 0)) === 1 ? 'ATTEMPT' : 'ATTEMPTS'} LEFT
               </span>
               <span className="px-2.5 py-0.5 rounded-full bg-gray-950 border border-gray-800 text-[10px] font-bold uppercase text-gray-300 flex items-center gap-1 font-mono tabular-nums">
                 <Clock className="h-3.5 w-3.5" /> {String(mm).padStart(2, '0')}:{String(ss).padStart(2, '0')}
@@ -337,26 +340,26 @@ const stages: Stage[] = Array.from({ length: TOTAL_STAGES }).map((_, i) => {
             )}
 
             {/* Warning when 1 attempt remaining */}
-            {(asgn.attemptsUsed || 0) === 1 && !successMessage && (
+            {(asgn.attemptsUsed || 0) === TOTAL_ATTEMPTS - 1 && !successMessage && (
               <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300 flex items-center gap-2">
                 <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
                 <span>
-                  <strong>Caution:</strong> 1 of 2 attempts used! Only 1 attempt remaining. A second wrong submission will fail this terminal (-50 PTS penalty).
+                  <strong>Caution:</strong> {asgn.attemptsUsed} of {TOTAL_ATTEMPTS} attempts used! Only 1 attempt remaining. Another wrong submission will fail this terminal (-50 PTS penalty).
                 </span>
               </div>
             )}
 
             {/* Locked notice when attempts exhausted */}
-            {(asgn.attemptsUsed || 0) >= 2 && !successMessage && (
+            {(asgn.attemptsUsed || 0) >= TOTAL_ATTEMPTS && !successMessage && (
               <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-400 flex items-center gap-2">
                 <XCircle className="h-4 w-4 shrink-0 text-red-400" />
                 <span>
-                  <strong>Terminal Locked:</strong> Maximum 2 attempts exhausted. This checkpoint has failed.
+                  <strong>Terminal Locked:</strong> Maximum {TOTAL_ATTEMPTS} attempts exhausted. This checkpoint has failed.
                 </span>
               </div>
             )}
 
-            {!successMessage && (asgn.attemptsUsed || 0) < 2 && (
+            {!successMessage && (asgn.attemptsUsed || 0) < TOTAL_ATTEMPTS && (
               <form onSubmit={(e) => handleSubmit(e, ch.id)} className="space-y-1.5">
                 <label className="block text-[10px] font-bold uppercase tracking-widest text-gray-400">
                   Enter Decrypted Variable
@@ -461,7 +464,7 @@ const stages: Stage[] = Array.from({ length: TOTAL_STAGES }).map((_, i) => {
                   </div>
                   <div className="min-w-0">
                     <span className="text-[9px] font-mono text-cyan uppercase tracking-widest block">
-                      Stage #0{stage.stageNum} · {stage.assignment.attemptsUsed || 0}/2 Attempts
+                      Stage #0{stage.stageNum} · {stage.assignment.attemptsUsed || 0}/{TOTAL_ATTEMPTS} Attempts
                     </span>
                     <h3 className="text-xs font-bold text-white uppercase tracking-wide truncate">
                       {getDisplayTitle(ch.title, stage.stageNum)}
@@ -490,7 +493,7 @@ const stages: Stage[] = Array.from({ length: TOTAL_STAGES }).map((_, i) => {
                   </div>
                   <div className="min-w-0">
                     <span className="text-[9px] font-mono text-gray-500 uppercase tracking-widest block">
-                      Stage #0{stage.stageNum} · 2/2 Attempts Used
+                      Stage #0{stage.stageNum} · {stage.assignment.attemptsUsed || 0}/{TOTAL_ATTEMPTS} Attempts Used
                     </span>
                     <h3 className="text-xs font-bold text-white uppercase tracking-wide truncate">
                       Terminal Failed

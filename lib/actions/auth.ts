@@ -43,7 +43,10 @@ export async function signUpUser(
   const password = formData.get('password') as string;
   const name = formData.get('name') as string;
   const rawRegistrationNumber = (formData.get('registration_number') as string) || '';
-  const role = (formData.get('role') as string) === 'ADMIN' ? 'ADMIN' : 'PLAYER';
+  // Public signup always creates a PLAYER. ADMIN accounts are only ever granted
+  // through the controlled admin_users allowlist (handled by the DB trigger
+  // handle_new_user), never from a client-supplied role. Do not trust form input.
+  const role = 'PLAYER';
 
   if (!email || !password || !name) {
     return { error: 'All fields are required.' };
@@ -98,7 +101,8 @@ export async function signUpUser(
   // The database trigger `on_auth_user_created` (running as SECURITY DEFINER)
   // also attempts to insert into `public.profiles` if configured.
 
-  redirect(role === 'ADMIN' ? '/admin' : '/dashboard');
+  // Public signup always creates a PLAYER, so route to the player dashboard.
+  redirect('/dashboard');
 }
 
 export async function signOut() {

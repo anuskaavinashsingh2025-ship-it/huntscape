@@ -38,7 +38,10 @@ export async function getOrCreateUserProfile(user: User): Promise<ProfileRecord>
   const rawName = user.user_metadata?.name || user.email?.split('@')[0] || 'Hunter';
   const rawReg = user.user_metadata?.registration_number?.trim();
   const registration_number = rawReg ? rawReg.toUpperCase() : null;
-  const role = user.user_metadata?.role === 'ADMIN' ? 'ADMIN' : 'PLAYER';
+  // Never derive ADMIN from user-controlled auth metadata. A newly-provisioned
+  // profile is always PLAYER; ADMIN is granted solely via the admin_users
+  // allowlist (DB trigger handle_new_user / sync_admin_user_role).
+  const role = 'PLAYER';
 
   // 3. Upsert into public.profiles
   const { data: newProfile, error } = await admin

@@ -3,6 +3,7 @@
 import { signUpUser } from '@/lib/actions/auth';
 import { validateRegistrationNumber } from '@/lib/validation';
 import { useActionState, useState } from 'react';
+import PasswordInput from '@/components/PasswordInput';
 
 export default function RegisterForm() {
     const [state, formAction, pending] = useActionState(signUpUser, undefined);
@@ -94,27 +95,13 @@ export default function RegisterForm() {
                 <label className="block text-xs font-semibold uppercase tracking-wider text-gray-400 mb-1.5">
                     Password
                 </label>
-                <input
-                    type="password"
+                <PasswordInput
                     name="password"
                     required
+                    autoComplete="new-password"
                     placeholder="••••••••"
                     className="w-full rounded-xl border border-gray-800 bg-gray-900/90 px-4 py-3 text-sm text-white placeholder-gray-500 focus:border-cyan focus:outline-none focus:ring-1 focus:ring-cyan transition-all"
                 />
-            </div>
-
-            <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-gray-400 mb-1.5">
-                    Initial Account Role
-                </label>
-                <select
-                    name="role"
-                    defaultValue="PLAYER"
-                    className="w-full rounded-xl border border-gray-800 bg-gray-900/90 px-4 py-3 text-sm text-white focus:border-cyan focus:outline-none focus:ring-1 focus:ring-cyan transition-all"
-                >
-                    <option value="PLAYER">PLAYER (Student / Participant)</option>
-                    <option value="ADMIN">ADMIN (Organizer Allowlist)</option>
-                </select>
             </div>
 
             {state?.error && (

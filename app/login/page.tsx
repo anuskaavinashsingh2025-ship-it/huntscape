@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { signInWithEmail } from '@/lib/actions/auth';
 import { AlertCircle, Compass } from 'lucide-react';
 import { createClient } from '@/lib/supabase/server';
+import PasswordInput from '@/components/PasswordInput';
 
 import { getOrCreateUserProfile } from '@/lib/supabase/profile';
 
@@ -79,10 +80,10 @@ export default async function LoginPage({
               <label className="block text-xs font-semibold uppercase tracking-wider text-gray-400 mb-1.5">
                 Password
               </label>
-              <input
-                type="password"
+              <PasswordInput
                 name="password"
                 required
+                autoComplete="current-password"
                 placeholder="••••••••"
                 className="w-full rounded-xl border border-gray-800 bg-gray-900/90 px-4 py-3 text-sm text-white placeholder-gray-500 focus:border-cyan-500 focus:outline-none focus:ring-1 focus:ring-cyan-500 transition-all"
               />
