@@ -64,7 +64,9 @@ export async function getChallengeDetailsAction() {
       .select(`id, status, assigned_at, checkpoint_id, challenge_id,
                challenges ( id, title, description, image_url, points )`)
       .eq('team_id', teamId),
-    supabase.from('map_checkpoints').select('id, label, display_order'),
+    // Player-safe source: the active_checkpoints view exposes label/order but
+    // strips challenge_id/question_type (map_checkpoints is admin-only).
+    supabase.from('active_checkpoints').select('id, label, display_order'),
     supabase.from('fragments').select('sequence, content'),
     supabase.from('challenge_attempts').select('id, points_awarded, challenge_id').eq('team_id', teamId),
     supabase.from('penalties').select('points_deducted').eq('team_id', teamId),
@@ -384,8 +386,8 @@ export async function getProgressDetailsAction() {
       .select('points_deducted')
       .eq('team_id', teamId),
     supabase
-      .from('map_checkpoints')
-      .select('id, label, challenge_id, display_order')
+      .from('active_checkpoints')
+      .select('id, label, display_order')
       .order('display_order', { ascending: true }),
     supabase
       .from('fragments')
