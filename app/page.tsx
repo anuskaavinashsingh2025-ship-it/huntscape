@@ -165,7 +165,7 @@ export default async function Home() {
               </div>
               <h3 className="text-base font-bold text-white uppercase">Register</h3>
               <p className="text-xs text-gray-400 leading-relaxed">
-                Create a squad of 2–5 members, or join an existing team using a shared Team Code.
+                Create a squad of 2–4 members, or join an existing team using a shared Team Code.
               </p>
             </div>
 
@@ -244,7 +244,7 @@ export default async function Home() {
                 Team Composition
               </h3>
               <ul className="space-y-2 text-xs text-gray-400 list-disc list-inside leading-relaxed">
-                <li>Strict team size of <strong>2 to 5 members</strong>. Solo hunters or larger groups are blocked.</li>
+                <li>Strict team size of <strong>2 to 4 members</strong>. Solo hunters or larger groups are blocked.</li>
                 <li>One member must be designated as the <strong>Team Leader</strong>.</li>
                 <li>Leaders generate the invite code; members join using that code.</li>
                 <li>A player can only belong to <strong>one active team</strong>.</li>

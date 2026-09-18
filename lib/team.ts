@@ -3,4 +3,4 @@
 // trigger public.check_team_membership_limits (row-locked, race-safe). Keep
 // this in sync with the DB default; server actions still return the value
 // resolved from the DB, so the trigger + this constant match.
-export const MAX_TEAM_SIZE = 5;
+export const MAX_TEAM_SIZE = 4;
