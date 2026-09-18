@@ -107,9 +107,11 @@ export default function ChallengeClient({ hasTeam, initialChallenges, penaltyPoi
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
-  // ponytail: decay/floor mirror event_config defaults (5/min, floor 20) for a
-  // live estimate only — the server RPC is authoritative on the awarded score.
-  const DECAY_PER_MIN = 5, MIN_POINTS = 20;
+  // Decay/floor mirror event_config defaults (1 point every 6 seconds, floor 40)
+  // for a LIVE ESTIMATE only — the server RPC is authoritative on the awarded
+  // score. Keep in sync with event_config.time_decay_seconds_per_point and
+  // event_config.min_question_points.
+  const DECAY_SECONDS_PER_POINT = 6, MIN_POINTS = 40;
 
   // Realtime subscriptions for live updates
   useEffect(() => {
@@ -265,7 +267,7 @@ const stages: Stage[] = Array.from({ length: TOTAL_STAGES }).map((_, i) => {
     const elapsedMs = Math.max(0, now - new Date(asgn.clockStart).getTime());
     const mm = Math.floor(elapsedMs / 60000);
     const ss = Math.floor((elapsedMs % 60000) / 1000);
-    const liveScore = Math.max(MIN_POINTS, ch.points - DECAY_PER_MIN * mm);
+    const liveScore = Math.max(MIN_POINTS, ch.points - Math.floor(elapsedMs / 1000 / DECAY_SECONDS_PER_POINT));
 
     return (
       <div className="max-w-2xl mx-auto my-6 space-y-4">
