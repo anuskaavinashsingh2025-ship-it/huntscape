@@ -1,36 +1,91 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Huntscape
 
-## Getting Started
+The web platform for Huntscape, a campus treasure hunt run by the WhiteHats Club at VIT Vellore. Teams walk to six places on campus, solve a puzzle at each one, and collect six fragments that join into the final link.
 
-First, run the development server:
+**[Open the live site](https://huntscape.vercel.app)**
+
+
+## How a hunt works
+
+1. Players register, then create a team or join one with its code (up to four people).
+2. The map shows the team its next checkpoint. Each team gets the checkpoints in a random order.
+3. A volunteer at the checkpoint confirms the team has arrived, which unlocks a random puzzle.
+4. The team has five attempts. A puzzle loses one point every six seconds, down to a minimum of 40.
+5. Solving it unlocks a fragment and the next checkpoint. Running out of attempts costs points, but the team still gets the fragment and moves on.
+
+## Features
+
+**Players**
+- Campus map with the current target and visited checkpoints
+- Puzzle page with attempts left and a running score
+- Team, progress and leaderboard pages
+
+**Organisers**
+- Confirm arrivals and swap or fail a team's puzzle
+- Manage teams, checkpoints and challenges
+- Leaderboard and a log of admin actions
+
+## Tech stack
+
+| Part | Built with |
+| --- | --- |
+| App | Next.js 16 (App Router, server actions), React 19, TypeScript |
+| Styling | Tailwind CSS 4 |
+| Map | Leaflet, OpenStreetMap |
+| Accounts and data | Supabase (Auth, Postgres) |
+| Hosting | Vercel |
+
+Answers are checked and scored inside Postgres functions, so they are never sent to the browser. Row-level security limits each team to its own puzzles and the fragments it has unlocked.
+
+## Run it locally
+
+You need Node.js 20.9 or newer and a [Supabase](https://supabase.com) project.
+
+```bash
+git clone https://github.com/anuskaavinashsingh2025-ship-it/huntscape.git
+cd huntscape
+npm ci
+```
+
+Create `.env.local` with the values from your Supabase project settings:
+
+```env
+NEXT_PUBLIC_SUPABASE_URL=
+NEXT_PUBLIC_SUPABASE_ANON_KEY=
+SUPABASE_SERVICE_ROLE_KEY=
+```
+
+The service role key bypasses every database rule. Keep it on the server and never commit it.
+
+Set up a new database by running these files from `supabase/` in the Supabase SQL editor, in this order:
+
+1. `schema.sql`
+2. `checkpoint_schema.sql`
+3. `challenge_schema.sql`
+4. `fragments_schema.sql`
+5. `migrations/add_team_fragments_unique_constraint.sql`
+6. `migrations/20260909_random_question_dispenser.sql`
+7. `migrations/20260910_typed_checkpoints.sql`
+8. `random_dispenser_functions.sql`
+9. The remaining files in `migrations/`, in date order
+
+You also need to add your own event, checkpoints, challenges, answers and fragments. Then start the app:
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Project layout
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```text
+app/          Pages for players and organisers
+components/   Shared interface parts
+lib/actions/  Server actions for login, teams, checkpoints and challenges
+lib/supabase/ Supabase clients and session handling
+scripts/      Tools for loading and checking questions
+supabase/     Database tables, functions and security rules
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Contributors
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+[Anuska Singh](https://github.com/anuskaavinashsingh2025-ship-it) and [gaurav-k-prasad](https://github.com/gaurav-k-prasad)
